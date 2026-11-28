@@ -45,6 +45,11 @@ class DatasetImport {
     }
 
     UUID publish(UUID dataset, String namespace, byte[] bytes, String digest, String mapping, String contract) {
+        return publish(dataset, namespace, bytes, digest, mapping, contract, () -> {});
+    }
+
+    UUID publish(UUID dataset, String namespace, byte[] bytes, String digest, String mapping, String contract,
+                 Runnable afterLock) {
         requireActive(dataset);
         var parsed = CanonicalDataset.parse(bytes);
         if (parsed.validation().digest() == null || !parsed.validation().digest().equals(digest)
@@ -59,6 +64,7 @@ class DatasetImport {
             if (!lock(tx, params).equals("ACTIVE")) {
                 throw new Unavailable();
             }
+            afterLock.run();
             var prior = tx.run("""
                     MATCH (a:ImportAttempt {datasetId:$dataset, namespaceKey:$namespace, contentDigest:$digest,
                         mappingDigest:$mapping, contractVersion:$contract, state:'PUBLISHED'})
@@ -108,9 +114,14 @@ class DatasetImport {
     }
 
     void delete(UUID dataset) {
+        delete(dataset, () -> {}, () -> {});
+    }
+
+    void delete(UUID dataset, Runnable afterRevocationLock, Runnable beforeCleanupCommit) {
         var params = scope(dataset);
         write(tx -> {
             if (lock(tx, params).equals("ACTIVE")) {
+                afterRevocationLock.run();
                 tx.run("MATCH (d:Dataset {datasetId:$dataset}) SET d.lifecycleState='DELETING'", params).consume();
             }
             return null;
@@ -127,15 +138,24 @@ class DatasetImport {
                         MATCH (d:Dataset {datasetId:$dataset})
                         SET d.lifecycleState='DELETED', d.deletedAt=datetime()
                         """, params).consume();
+                beforeCleanupCommit.run();
             }
             return null;
         });
     }
 
     private static String lock(TransactionContext tx, Map<String, Object> params) {
+        var acquired = tx.run("""
+                MATCH (d:Dataset {datasetId:$dataset, ownerActorKey:$actor})
+                SET d.lifecycleLock=randomUUID()
+                RETURN d.datasetId
+                """, params).list();
+        if (acquired.isEmpty()) {
+            throw new Unavailable();
+        }
+        // Read lifecycle in a separate statement after acquiring the write lock.
         return tx.run("""
                 MATCH (d:Dataset {datasetId:$dataset, ownerActorKey:$actor})
-                SET d.lifecycleState=d.lifecycleState
                 RETURN d.lifecycleState
                 """, params).list().stream().findFirst().orElseThrow(Unavailable::new).get(0).asString();
     }

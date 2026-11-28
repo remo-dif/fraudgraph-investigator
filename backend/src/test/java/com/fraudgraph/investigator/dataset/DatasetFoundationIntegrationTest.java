@@ -174,6 +174,129 @@ class DatasetFoundationIntegrationTest {
         }
     }
 
+    @Test
+    void serializesPublicationAndRevocationInBothOrders() throws Exception {
+        try (var db = new Neo4jContainer<>("neo4j:5.26-community").withAdminPassword("import-test-password")) {
+            db.start();
+            mark(db, "import", IMPORT_ID, "import-test-password");
+            try (var context = start(db, "import", "import-test-password", IMPORT_ID)) {
+                actor("race-owner");
+                var imports = context.getBean(DatasetImport.class);
+                var driver = context.getBean(Driver.class);
+                byte[] csv = ("account_id,event_id,event_type,timestamp\n"
+                        + "account,event,ACTIVITY,2026-01-01T12:00:00Z\n")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                var control = imports.createDataset();
+                var digest = imports.validate(control, csv).digest();
+                var controlVersion = imports.publish(control, "source", csv, digest, CanonicalDataset.MAPPING, "1");
+                for (boolean publishFirst : List.of(true, false)) {
+                    var dataset = imports.createDataset();
+                    var locked = new java.util.concurrent.CountDownLatch(1);
+                    var release = new java.util.concurrent.CountDownLatch(1);
+                    Runnable holdLock = () -> {
+                        locked.countDown();
+                        awaitLatch(release);
+                    };
+                    try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                        var first = workers.submit(() -> {
+                            actor("race-owner");
+                            try {
+                                if (publishFirst) {
+                                    imports.publish(dataset, "source", csv, digest, CanonicalDataset.MAPPING, "1", holdLock);
+                                } else {
+                                    imports.delete(dataset, holdLock, () -> {});
+                                }
+                            } finally {
+                                clearActor();
+                            }
+                        });
+                        try {
+                            awaitLatch(locked);
+                            var second = workers.submit(() -> {
+                                actor("race-owner");
+                                try {
+                                    if (publishFirst) {
+                                        imports.delete(dataset);
+                                    } else {
+                                        assertThatThrownBy(() -> imports.publish(dataset, "source", csv, digest,
+                                                CanonicalDataset.MAPPING, "1")).isInstanceOf(DatasetImport.Unavailable.class);
+                                    }
+                                } finally {
+                                    clearActor();
+                                }
+                            });
+                            try {
+                                awaitBlockedDatasetLock(driver);
+                            } finally {
+                                release.countDown();
+                            }
+                            first.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                            second.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                        } finally {
+                            release.countDown();
+                        }
+                    }
+                    assertTombstone(driver, dataset);
+                    assertThatThrownBy(() -> imports.publish(dataset, "source", csv, digest, CanonicalDataset.MAPPING, "1"))
+                            .isInstanceOf(DatasetImport.Unavailable.class);
+                }
+
+                assertThatThrownBy(() -> imports.delete(control, () -> {}, () -> {
+                    throw new IllegalStateException("Simulated cleanup failure");
+                })).hasMessage("Simulated cleanup failure");
+                assertThatThrownBy(() -> imports.validate(control, csv)).isInstanceOf(DatasetImport.Unavailable.class);
+                try (var session = driver.session()) {
+                    assertThat(session.run("""
+                            MATCH (d:Dataset {datasetId:$id})-[:HAS_VERSION]->(v:DatasetVersion)
+                                -[:CONTAINS_EVENT]->(:Event)<-[:INITIATED]-(:Account)
+                            RETURN d.lifecycleState, v.versionId
+                            """, java.util.Map.of("id", control.toString())).single().values()
+                            .stream().map(org.neo4j.driver.Value::asString).toList())
+                            .containsExactly("DELETING", controlVersion.toString());
+                }
+                imports.delete(control);
+                assertTombstone(driver, control);
+            }
+        }
+    }
+
+    private static void awaitBlockedDatasetLock(Driver driver) throws InterruptedException {
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
+        try (var session = driver.session()) {
+            while (System.nanoTime() < deadline) {
+                if (session.run("""
+                        SHOW TRANSACTIONS YIELD status, currentQuery
+                        WHERE status STARTS WITH 'Blocked' AND currentQuery CONTAINS $lock
+                        RETURN count(*)
+                        """, java.util.Map.of("lock", "SET d.lifecycleLock=randomUUID()"))
+                        .single().get(0).asLong() > 0) {
+                    return;
+                }
+                Thread.sleep(25);
+            }
+        }
+        throw new AssertionError("Competing transaction never waited on the dataset lock");
+    }
+
+    private static void awaitLatch(java.util.concurrent.CountDownLatch latch) {
+        try {
+            assertThat(latch.await(7, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Dataset contention test interrupted", interrupted);
+        }
+    }
+
+    private static void assertTombstone(Driver driver, java.util.UUID dataset) {
+        var params = java.util.Map.<String, Object>of("id", dataset.toString());
+        try (var session = driver.session()) {
+            assertThat(session.run("MATCH (n {datasetId:$id}) RETURN n.lifecycleState", params)
+                    .list(row -> row.get(0).asString())).containsExactly("DELETED");
+            assertThat(session.run("MATCH ()-[r {datasetId:$id}]->() RETURN count(r)", params)
+                    .single().get(0).asLong()).isZero();
+        }
+    }
+
     private void verifyImportRollbackAndCleanup(DatasetImport service, Driver driver) {
         actor("rollback-owner");
         var id = service.createDataset();

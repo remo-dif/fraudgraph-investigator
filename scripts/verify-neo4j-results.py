@@ -11,6 +11,7 @@ suite = ET.parse(reports[0]).getroot()
 required = {
     "verifiesPhysicalIsolationAndScopedPersistence()",
     "rejectsAmbiguousProfilesAndMissingImportSettings()",
+    "serializesPublicationAndRevocationInBothOrders()",
 }
 cases = suite.findall("testcase")
 if (
