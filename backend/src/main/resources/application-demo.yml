@@ -1,0 +1,14 @@
+spring:
+  neo4j:
+    uri: ${NEO4J_URI:bolt://localhost:7687}
+    authentication:
+      username: ${NEO4J_USERNAME:neo4j}
+      password: ${NEO4J_PASSWORD:fraudgraph-local-password}
+fraudgraph:
+  datastore:
+    instance-id: ${DEMO_DATASTORE_ID:}
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true

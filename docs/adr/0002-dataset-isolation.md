@@ -1,6 +1,8 @@
 # ADR 0002 | Dataset Isolation
 
-Status: proposed implementation direction for Phase 1A.
+Status: Phase 1A implements profile and datastore separation with deny-by-default import HTTP. Internal tests inject a controlled Spring Security identity with DATASET_INTERNAL authority. No HTTP authentication provider issues that authority. The import Neo4j connection uses dedicated IMPORT_NEO4J_* settings and the private development Compose network. Pilot identity and credential privilege design remain open.
+
+An operator provisions the single datastore role/UUID marker independently of the application. Both profiles compare their configured role and UUID before seeding or applying schema. The marker is a misrouting check. A database administrator can alter it, so network and credential separation remain required. Before exposing ingestion, split server-generated dataset creation from adding a version under existing ownership and validate stable actor keys through the production identity provider.
 
 Logical partitioning in one instance is operationally cheap, but routing mistakes, a broad credential or legacy reads could expose unrelated records. Use one dedicated Neo4j Community instance and volume per private imported-data deployment, separate from the demo instance. Avoid an instance per dataset within a single-customer installation. Within the import instance, enforce logical dataset/version boundaries as defense in depth. Community supports one standard user database per instance; Enterprise database separation and fine-grained privileges are not assumed. Document actual runtime/admin privileges before a pilot. [Neo4j databases](https://neo4j.com/docs/operations-manual/current/database-administration/standard-databases/)
 

@@ -1,0 +1,15 @@
+spring:
+  data:
+    neo4j:
+      repositories:
+        type: none
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.data.neo4j.Neo4jRepositoriesAutoConfiguration
+fraudgraph:
+  datastore:
+    instance-id: ${IMPORT_DATASTORE_ID:}
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
