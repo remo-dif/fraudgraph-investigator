@@ -1,0 +1,114 @@
+package com.fraudgraph.investigator.dataset;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@Profile("import")
+@RequestMapping("/api/datasets")
+class DatasetImportController {
+    private final DatasetImport datasets;
+    private final Semaphore admission = new Semaphore(1);
+
+    DatasetImportController(DatasetImport datasets) {
+        this.datasets = datasets;
+    }
+
+    @PostMapping
+    ResponseEntity<?> create() {
+        return admitted(() -> reply(201, new Created(datasets.createDataset())));
+    }
+
+    @PostMapping(value = "/{id}/validation", consumes = "text/csv")
+    ResponseEntity<?> validate(@PathVariable UUID id, HttpServletRequest request) {
+        return admitted(() -> {
+            var result = datasets.validate(id, read(request));
+            return reply(result.errors().isEmpty() ? 200 : 422, new Validated(result,
+                    CanonicalDataset.MAPPING, CanonicalDataset.CONTRACT));
+        });
+    }
+
+    @PostMapping(value = "/{id}/versions", consumes = "text/csv")
+    ResponseEntity<?> publish(@PathVariable UUID id, HttpServletRequest request,
+                              @RequestHeader("X-Source-Namespace") String namespace,
+                              @RequestHeader("X-Content-Sha256") String digest,
+                              @RequestHeader("X-Mapping-Sha256") String mapping,
+                              @RequestHeader("X-Contract-Version") String contract) {
+        return admitted(() -> reply(200, new Published(datasets.publish(id, namespace, read(request), digest, mapping, contract))));
+    }
+
+    @DeleteMapping("/{id}")
+    ResponseEntity<?> delete(@PathVariable UUID id) {
+        return admitted(() -> {
+            datasets.delete(id);
+            return reply(204, null);
+        });
+    }
+
+    private static byte[] read(HttpServletRequest request) {
+        try {
+            byte[] bytes = request.getInputStream().readNBytes(CanonicalDataset.BYTE_LIMIT + 1);
+            if (bytes.length > CanonicalDataset.BYTE_LIMIT) {
+                throw new TooLarge();
+            }
+            return bytes;
+        } catch (IOException failure) {
+            throw new IllegalArgumentException("Unreadable upload");
+        }
+    }
+
+    private ResponseEntity<?> admitted(Supplier<ResponseEntity<?>> action) {
+        if (!admission.tryAcquire()) {
+            return reply(429, new ErrorBody("DATASET_BUSY"));
+        }
+        try {
+            return action.get();
+        } finally {
+            admission.release();
+        }
+    }
+
+    @ExceptionHandler(DatasetImport.Unavailable.class)
+    ResponseEntity<?> unavailable() {
+        return reply(404, new ErrorBody("DATASET_UNAVAILABLE"));
+    }
+
+    @ExceptionHandler(TooLarge.class)
+    ResponseEntity<?> tooLarge() {
+        return reply(413, new ErrorBody("UPLOAD_TOO_LARGE"));
+    }
+
+    @ExceptionHandler({IllegalArgumentException.class, org.springframework.web.bind.MissingRequestHeaderException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
+    ResponseEntity<?> invalid() {
+        return reply(400, new ErrorBody("INVALID_IMPORT_REQUEST"));
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    ResponseEntity<?> failed() {
+        return reply(503, new ErrorBody("DATASET_OPERATION_FAILED"));
+    }
+
+    private static ResponseEntity<?> reply(int status, Object body) {
+        return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(body);
+    }
+
+    private record Created(UUID datasetId) {}
+    private record Published(UUID versionId) {}
+    private record Validated(CanonicalDataset.Validation validation, String mappingDigest, String contractVersion) {}
+    private record ErrorBody(String code) {}
+    private static final class TooLarge extends RuntimeException {}
+}

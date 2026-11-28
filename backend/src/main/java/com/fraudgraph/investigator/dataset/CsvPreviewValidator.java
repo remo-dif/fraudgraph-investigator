@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
 
@@ -60,6 +61,19 @@ public final class CsvPreviewValidator {
 
     // Mapping keys are canonical fields and values are exact source header names.
     public Preview validate(InputStream input, Map<Field, String> mapping) throws IOException {
+        return validate(input, mapping, false, MAX_ROWS, row -> {});
+    }
+
+    Preview validateCanonical(InputStream input, int maxRows, Consumer<Row> accepted) throws IOException {
+        var mapping = new EnumMap<Field, String>(Field.class);
+        for (Field field : Field.values()) {
+            mapping.put(field, field.name().toLowerCase(Locale.ROOT));
+        }
+        return validate(input, mapping, true, maxRows, accepted);
+    }
+
+    private Preview validate(InputStream input, Map<Field, String> mapping, boolean canonical,
+                             int maxRows, Consumer<Row> accepted) throws IOException {
         var scan = new Scan();
         byte[] bytes = input.readNBytes(MAX_BYTES + 1);
         if (bytes.length > MAX_BYTES) {
@@ -89,22 +103,26 @@ public final class CsvPreviewValidator {
             List<String> header = records.next().toList();
             headerRead = true;
             if (header.size() > MAX_COLUMNS || new HashSet<>(header).size() != header.size()
-                    || header.stream().anyMatch(String::isBlank)) {
+                    || header.stream().anyMatch(String::isBlank)
+                    || canonical && !mapping.values().containsAll(header)) {
                 return scan.fail(1, Code.INVALID_HEADER);
             }
             var columns = new EnumMap<Field, Integer>(Field.class);
             for (var entry : mapping.entrySet()) {
                 int index = header.indexOf(entry.getValue());
                 if (index < 0) {
+                    if (canonical && !REQUIRED.contains(entry.getKey())) {
+                        continue;
+                    }
                     return scan.fail(1, Code.INVALID_MAPPING);
                 }
                 columns.put(entry.getKey(), index);
             }
             while (records.hasNext()) {
-                if (scan.rows == MAX_ROWS) {
+                if (scan.rows == maxRows) {
                     return scan.fail(scan.rows + 2L, Code.ROW_LIMIT);
                 }
-                scan.accept(records.next(), header.size(), columns);
+                scan.accept(records.next(), header.size(), columns, accepted);
             }
             return scan.rows == 0 ? scan.fail(2, Code.NO_DATA) : scan.result();
         } catch (UncheckedIOException exception) {
@@ -199,7 +217,7 @@ public final class CsvPreviewValidator {
         private int rows;
         private int duplicates;
 
-        private void accept(CSVRecord record, int width, Map<Field, Integer> columns) {
+        private void accept(CSVRecord record, int width, Map<Field, Integer> columns, Consumer<Row> accepted) {
             rows++;
             long number = record.getRecordNumber();
             if (record.size() != width) {
@@ -209,6 +227,9 @@ public final class CsvPreviewValidator {
             try {
                 Event event = normalize(record, columns);
                 Event previous = events.putIfAbsent(event.eventId(), event);
+                if (previous == null || event.equals(previous)) {
+                    accepted.accept(new Row(number, event));
+                }
                 if (previous == null && sample.size() < MAX_PREVIEW) {
                     sample.add(new Row(number, event));
                 } else if (event.equals(previous)) {

@@ -62,9 +62,29 @@ class PreviewSecurity {
     @Bean
     @Order(2)
     @org.springframework.context.annotation.Profile("import")
-    SecurityFilterChain importSecurity(HttpSecurity http) throws Exception {
-        return http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(routes -> routes.anyRequest().denyAll())
+    SecurityFilterChain importSecurity(HttpSecurity http,
+            @Value("${FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN:}") String token) throws Exception {
+        byte[] expected = token.getBytes(StandardCharsets.UTF_8);
+        return http.csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(routes -> routes
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/datasets",
+                                "/api/datasets/*/validation", "/api/datasets/*/versions").hasAuthority("DATASET_INTERNAL")
+                        .requestMatchers(org.springframework.http.HttpMethod.DELETE, "/api/datasets/*")
+                                .hasAuthority("DATASET_INTERNAL")
+                        .anyRequest().denyAll())
+                .addFilterBefore((request, response, chain) -> {
+                    var httpRequest = (jakarta.servlet.http.HttpServletRequest) request;
+                    String authorization = httpRequest.getHeader("Authorization");
+                    if (expected.length >= 32 && authorization != null && authorization.startsWith("Bearer ")
+                            && MessageDigest.isEqual(expected, authorization.substring(7).getBytes(StandardCharsets.UTF_8))) {
+                        var context = SecurityContextHolder.createEmptyContext();
+                        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                                "synthetic-dev:operator", null, List.of(new SimpleGrantedAuthority("DATASET_INTERNAL"))));
+                        SecurityContextHolder.setContext(context);
+                    }
+                    chain.doFilter(request, response);
+                }, AnonymousAuthenticationFilter.class)
                 .build();
     }
 }

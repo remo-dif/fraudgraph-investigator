@@ -20,6 +20,7 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: import
       IMPORT_DATASTORE_ID: "${IMPORT_DATASTORE_ID:-}"
+      FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN: "${FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN:-}"
       IMPORT_NEO4J_URI: bolt://import-db:7687
       IMPORT_NEO4J_USERNAME: neo4j
       IMPORT_NEO4J_PASSWORD: "${IMPORT_NEO4J_PASSWORD:?Set dedicated Neo4j import password}"

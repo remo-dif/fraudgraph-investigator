@@ -2,6 +2,8 @@
 
 ## Required imported-data gate
 
+The Phase 1B increment extends `verifiesPhysicalIsolationAndScopedPersistence()` with synthetic CSV publication and embedded HTTP assertions. The mandatory XML verifier still requires that named case. Test coverage and remaining gaps are recorded in the [Phase 1B implementation report](reviews/phase-1b-implementation.md).
+
 The `Neo4j Community integration` CI job runs the actual repository and two Community instances through Testcontainers. It executes before the demo smoke. The active `Protect main` ruleset requires both checks, frontend and backend checks, and the Trivy job. See [governance verification](reviews/phase-1a-governance-verification.md). Reproduce locally with Java 21, Gradle 8.14.3 and an accessible Docker daemon:
 
 ```bash

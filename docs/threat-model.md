@@ -1,5 +1,7 @@
 # Threat Model
 
+The Phase 1B prototype uses a single explicitly enabled synthetic operator credential, one admitted HTTP operation at a time, and bounded raw CSV bodies without multipart spooling. This does not replace validated production issuer/subject authentication, ingress controls or measured aggregate resource budgets.
+
 Assets include source records, pseudonymous identifiers, credentials, relationship graphs, analyst notes and exports. Trust boundaries are the browser, TLS ingress, authenticated API, CSV parser, database, export/download surface and backup store. Consider unauthenticated callers, authenticated analysts exceeding their scope, malicious uploaded content and operational mistakes.
 
 | Risk | Proposed control | Required verification |

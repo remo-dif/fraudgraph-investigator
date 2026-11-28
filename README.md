@@ -79,7 +79,9 @@ Provision exactly one marker. Inspect the marker on an existing volume before re
 
 ### Isolated import development profile
 
-The default `demo` profile includes the financial workspace and synthetic CSV preview. The `import` profile runs the internal persistence foundation against a separate Neo4j Community instance and volume. It denies HTTP requests and exposes no import persistence endpoint.
+The Phase 1B synthetic API is opt-in via a random `FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN` of at least 32 UTF-8 bytes and uses the loopback-bound import Compose service. Send it as a Bearer header. Create a dataset with `POST /api/datasets`, then POST a canonical raw `text/csv` body to `/api/datasets/{id}/validation`. POST the same bytes to `/api/datasets/{id}/versions` with `X-Content-Sha256`, `X-Mapping-Sha256`, `X-Contract-Version` from validation and a stable `X-Source-Namespace`. Use `DELETE /api/datasets/{id}` to revoke and remove the graph. See the [Phase 1B implementation record](docs/reviews/phase-1b-implementation.md) for limits and outstanding verification.
+
+The default `demo` profile includes the financial workspace and synthetic CSV preview. The `import` profile uses a separate Neo4j Community instance and volume. Without a configured synthetic token, it denies all requests.
 
 Set dedicated `IMPORT_NEO4J_PASSWORD` and `IMPORT_DATASTORE_ID` values. Start only the database, then provision its marker with role `import` and its own UUID. Use `docker compose -p fraudgraph-import -f docker-compose.import.yml exec import-db cypher-shell -u neo4j` for the operator step. Start the API after provisioning.
 

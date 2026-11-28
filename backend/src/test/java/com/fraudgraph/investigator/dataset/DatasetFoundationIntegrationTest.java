@@ -54,7 +54,8 @@ class DatasetFoundationIntegrationTest {
                     "--spring.neo4j.authentication.password=demo-test-password", "--DEMO_DATASTORE_ID=" + DEMO_ID);
                  var importApp = app().run("--server.port=0", "--spring.profiles.active=import",
                     "--IMPORT_NEO4J_URI=" + imported.getBoltUrl(), "--IMPORT_NEO4J_USERNAME=neo4j",
-                    "--IMPORT_NEO4J_PASSWORD=import-test-password", "--IMPORT_DATASTORE_ID=" + IMPORT_ID)) {
+                    "--IMPORT_NEO4J_PASSWORD=import-test-password", "--IMPORT_DATASTORE_ID=" + IMPORT_ID,
+                    "--FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN=synthetic-only-integration-token-0123456789")) {
                 assertThat(demoApp.getBeansOfType(DataSeeder.class)).hasSize(1);
                 assertThat(importApp.getBeansOfType(DataSeeder.class)).isEmpty();
                 assertThat(importApp.containsBean("dashboardController")).isFalse();
@@ -75,7 +76,9 @@ class DatasetFoundationIntegrationTest {
                 foundation.initializeSchema();
                 try (var session = driver.session()) {
                     assertThat(session.run("SHOW CONSTRAINTS YIELD name RETURN name").list(row -> row.get(0).asString()))
-                            .containsExactlyInAnyOrder("dataset_id", "dataset_version_id", "imported_event_id");
+                            .containsExactlyInAnyOrder("dataset_id", "dataset_version_id", "imported_event_id",
+                                    "source_namespace_id", "imported_account_id", "imported_identifier_id",
+                                    "source_observation_id", "import_attempt_id");
                     session.run("CALL db.awaitIndexes(30)").consume();
                     assertThat(session.run("""
                             SHOW INDEXES YIELD owningConstraint, state
@@ -155,6 +158,7 @@ class DatasetFoundationIntegrationTest {
                 assertThat(foundation.find(b, "source", "same-event")).contains(other);
                 verifyReadGuards(foundation, driver, b, other);
                 verifyCompetingWrites(foundation, driver);
+                verifySyntheticImport(importApp.getBean(DatasetImport.class), driver, port);
             }
             try (var driver = GraphDatabase.driver(imported.getBoltUrl(), AuthTokens.basic("neo4j", "import-test-password"));
                  var session = driver.session()) {
@@ -166,6 +170,104 @@ class DatasetFoundationIntegrationTest {
                         .single().get(0).asList(org.neo4j.driver.Value::asString)).containsExactly("WrongLabel");
             }
         }
+    }
+
+    private void verifySyntheticImport(DatasetImport service, Driver driver, int port) throws Exception {
+        byte[] csv = """
+                account_id,event_id,event_type,timestamp,device_id,ip_token
+                sentinel-account,e1,ACTIVITY,2026-01-01T12:00:00Z,device-a,ip-a
+                sentinel-account,e1,ACTIVITY,2026-01-01T12:00:00Z,device-a,ip-a
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        actor("import-owner");
+        var id = service.createDataset();
+        var receipt = service.validate(id, csv);
+        assertThat(receipt.rows()).isEqualTo(2);
+        assertThat(receipt.events()).isEqualTo(1);
+        assertThatThrownBy(() -> service.publish(id, "source", csv, DIGEST, CanonicalDataset.MAPPING, "1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        java.util.UUID version;
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var barrier = new java.util.concurrent.CyclicBarrier(2);
+            java.util.concurrent.Callable<java.util.UUID> publish = () -> {
+                actor("import-owner");
+                try {
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    return service.publish(id, "source", csv, receipt.digest(), CanonicalDataset.MAPPING, "1");
+                } finally {
+                    clearActor();
+                }
+            };
+            var first = workers.submit(publish);
+            var second = workers.submit(publish);
+            version = first.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(second.get(30, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(version);
+        }
+        assertThat(service.publish(id, "source", csv, receipt.digest(), CanonicalDataset.MAPPING, "1")).isEqualTo(version);
+        byte[] correction = new String(csv, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("device-a", "device-b").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var corrected = service.publish(id, "source", correction, service.validate(id, correction).digest(),
+                CanonicalDataset.MAPPING, "1");
+        assertThat(corrected).isNotEqualTo(version);
+        var scope = java.util.Map.<String, Object>of("id", id.toString());
+        try (var session = driver.session()) {
+            assertThat(session.run("MATCH (e:Event {datasetId:$id}) RETURN count(e)", scope)
+                    .single().get(0).asLong()).isEqualTo(2);
+            assertThat(session.run("""
+                    MATCH (e:Event {datasetId:$id})-[:SUPPORTED_BY]->(o:SourceObservation {field:'device_id'})
+                    RETURN DISTINCT o.recordNumber ORDER BY o.recordNumber
+                    """, scope).list(row -> row.get(0).asLong())).containsExactly(2L, 3L);
+        }
+        actor("different-owner");
+        assertThatThrownBy(() -> service.delete(id)).isInstanceOf(DatasetImport.Unavailable.class);
+        actor("import-owner");
+        service.delete(id);
+        service.delete(id);
+        assertThatThrownBy(() -> service.publish(id, "source", csv, receipt.digest(), CanonicalDataset.MAPPING, "1"))
+                .isInstanceOf(DatasetImport.Unavailable.class);
+        try (var session = driver.session()) {
+            assertThat(session.run("MATCH (n {datasetId:$id}) RETURN labels(n), n.lifecycleState", scope)
+                    .list(row -> row.get(1).asString())).containsExactly("DELETED");
+        }
+
+        String base = "http://localhost:" + port + "/api/datasets";
+        var client = HttpClient.newHttpClient();
+        var unauthenticated = client.send(HttpRequest.newBuilder(URI.create(base))
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(unauthenticated.statusCode()).isIn(401, 403);
+        String token = "Bearer synthetic-only-integration-token-0123456789";
+        var created = client.send(HttpRequest.newBuilder(URI.create(base)).header("Authorization", token)
+                .header("X-Actor", "ignored-client-actor").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(created.statusCode()).isEqualTo(201);
+        String httpId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(created.body()).get("datasetId").asText();
+        try (var session = driver.session()) {
+            assertThat(session.run("MATCH (d:Dataset {datasetId:$id}) RETURN d.ownerActorKey",
+                    java.util.Map.of("id", httpId)).single().get(0).asString()).isEqualTo("synthetic-dev:operator");
+        }
+        var validation = URI.create(base + "/" + httpId + "/validation");
+        var valid = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
+                .header("Content-Type", "text/csv").POST(HttpRequest.BodyPublishers.ofByteArray(csv)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(valid.statusCode()).isEqualTo(200);
+        assertThat(valid.body()).contains("\"events\":1").doesNotContain("sentinel-account", "device-a");
+        var oversized = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
+                .header("Content-Type", "text/csv")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(new byte[CanonicalDataset.BYTE_LIMIT + 1])).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(oversized.statusCode()).isEqualTo(413);
+        var body = new com.fasterxml.jackson.databind.ObjectMapper().readTree(valid.body());
+        var published = client.send(HttpRequest.newBuilder(URI.create(base + "/" + httpId + "/versions"))
+                .header("Authorization", token).header("Content-Type", "text/csv")
+                .header("X-Source-Namespace", "synthetic")
+                .header("X-Content-Sha256", body.get("validation").get("digest").asText())
+                .header("X-Mapping-Sha256", body.get("mappingDigest").asText())
+                .header("X-Contract-Version", body.get("contractVersion").asText())
+                .POST(HttpRequest.BodyPublishers.ofByteArray(csv)).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(published.statusCode()).isEqualTo(200);
+        assertThat(published.body()).contains("versionId").doesNotContain("sentinel-account");
+        var deleted = client.send(HttpRequest.newBuilder(URI.create(base + "/" + httpId))
+                .header("Authorization", token).DELETE().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(deleted.statusCode()).isEqualTo(204);
     }
 
     @Test
