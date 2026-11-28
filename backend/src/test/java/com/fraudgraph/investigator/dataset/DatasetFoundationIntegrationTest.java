@@ -158,7 +158,9 @@ class DatasetFoundationIntegrationTest {
                 assertThat(foundation.find(b, "source", "same-event")).contains(other);
                 verifyReadGuards(foundation, driver, b, other);
                 verifyCompetingWrites(foundation, driver);
-                verifySyntheticImport(importApp.getBean(DatasetImport.class), driver, port);
+                var imports = importApp.getBean(DatasetImport.class);
+                verifySyntheticImport(imports, driver, port);
+                verifyImportRollbackAndCleanup(imports, driver);
             }
             try (var driver = GraphDatabase.driver(imported.getBoltUrl(), AuthTokens.basic("neo4j", "import-test-password"));
                  var session = driver.session()) {
@@ -169,6 +171,44 @@ class DatasetFoundationIntegrationTest {
                 assertThat(session.run("SHOW CONSTRAINTS YIELD name,labelsOrTypes WHERE name='imported_event_id' RETURN labelsOrTypes")
                         .single().get(0).asList(org.neo4j.driver.Value::asString)).containsExactly("WrongLabel");
             }
+        }
+    }
+
+    private void verifyImportRollbackAndCleanup(DatasetImport service, Driver driver) {
+        actor("rollback-owner");
+        var id = service.createDataset();
+        var params = java.util.Map.<String, Object>of("id", id.toString());
+        byte[] csv = """
+                account_id,event_id,event_type,timestamp,fraud_flag
+                account,event-1,ACTIVITY,2026-01-01T12:00:00Z,true
+                account,event-2,ACTIVITY,2026-01-01T12:00:01Z,true
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var receipt = service.validate(id, csv);
+        try (var session = driver.session()) {
+            session.run("CREATE CONSTRAINT test_force_rollback FOR (e:Event) REQUIRE e.fraudFlag IS UNIQUE").consume();
+            try {
+                assertThatThrownBy(() -> service.publish(id, "source", csv, receipt.digest(), CanonicalDataset.MAPPING, "1"))
+                        .hasMessage("Dataset operation failed");
+                assertThat(session.run("MATCH (n {datasetId:$id}) RETURN count(n)", params)
+                        .single().get(0).asLong()).isEqualTo(1);
+                assertThat(session.run("MATCH ()-[r {datasetId:$id}]->() RETURN count(r)", params)
+                        .single().get(0).asLong()).isZero();
+            } finally {
+                session.run("DROP CONSTRAINT test_force_rollback").consume();
+            }
+            var version = service.publish(id, "source", csv, receipt.digest(), CanonicalDataset.MAPPING, "1");
+            assertThat(service.publish(id, "source", csv, receipt.digest(), CanonicalDataset.MAPPING, "1")).isEqualTo(version);
+
+            // Reproduce a process stopping after revocation committed and before cleanup began.
+            session.run("MATCH (d:Dataset {datasetId:$id}) SET d.lifecycleState='DELETING'", params).consume();
+            assertThatThrownBy(() -> service.validate(id, csv)).isInstanceOf(DatasetImport.Unavailable.class);
+            assertThatThrownBy(() -> service.publish(id, "source", csv, receipt.digest(), CanonicalDataset.MAPPING, "1"))
+                    .isInstanceOf(DatasetImport.Unavailable.class);
+            service.delete(id);
+            assertThat(session.run("MATCH (n {datasetId:$id}) RETURN n.lifecycleState", params)
+                    .list(row -> row.get(0).asString())).containsExactly("DELETED");
+            assertThat(session.run("MATCH ()-[r {datasetId:$id}]->() RETURN count(r)", params)
+                    .single().get(0).asLong()).isZero();
         }
     }
 
@@ -250,6 +290,12 @@ class DatasetFoundationIntegrationTest {
                 HttpResponse.BodyHandlers.ofString());
         assertThat(valid.statusCode()).isEqualTo(200);
         assertThat(valid.body()).contains("\"events\":1").doesNotContain("sentinel-account", "device-a");
+        var malformed = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
+                .header("Content-Type", "text/csv").POST(HttpRequest.BodyPublishers.ofString(
+                        "account_id,event_id,event_type,timestamp\nsentinel-private,e,ACTIVITY,invalid")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(malformed.statusCode()).isEqualTo(422);
+        assertThat(malformed.body()).contains("INVALID_VALUE").doesNotContain("sentinel-private");
         var oversized = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
                 .header("Content-Type", "text/csv")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(new byte[CanonicalDataset.BYTE_LIMIT + 1])).build(),
