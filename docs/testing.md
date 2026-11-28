@@ -13,6 +13,8 @@ docker compose -p fraudgraph-import -f docker-compose.import.yml config --quiet
 
 The import Compose validation requires a dedicated `IMPORT_NEO4J_PASSWORD`. Missing Docker, zero tests, skipped tests and failures fail CI. The real multipart and end-to-end ingestion journeys below remain planned.
 
+CI clears previous reports, forces Testcontainers execution, checks the mandatory class and cases via `python3 scripts/verify-neo4j-results.py`, and publishes XML and HTML reports. Provision the demo marker using the README bootstrap before running `python3 scripts/demo-smoke.py`. The smoke probes readiness after startup runners finish and asserts seeded dashboard and payment evidence. A maintainer must independently configure and verify the required `Neo4j Community integration` status check on `main`.
+
 | Phase | Mandatory behavior |
 | --- | --- |
 | 1A | Clean schema initialization and rerun, composite uniqueness, application missing-key rejection, scoped reads/writes, overlapping dataset IDs, mismatched relationship rejection, server-derived actor policy and anonymous/wrong-owner denial, transaction rollback. |

@@ -16,7 +16,7 @@ public class DataSeeder implements CommandLineRunner {
     private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
     private final Neo4jClient neo4jClient;
 
-    public DataSeeder(Neo4jClient neo4jClient) {
+    public DataSeeder(Neo4jClient neo4jClient, DatastoreIdentity verifiedIdentity) {
         this.neo4jClient = neo4jClient;
     }
 

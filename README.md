@@ -52,6 +52,8 @@ Prerequisites:
 
 ```bash
 cp .env.example .env
+docker compose up -d --wait neo4j
+# Provision the datastore identity once before starting the API (see below).
 docker compose up --build
 ```
 
@@ -63,13 +65,26 @@ Open:
 
 Default Neo4j credentials are in `.env.example`.
 
+### One-time datastore bootstrap
+
+Use a new UUID for each development datastore. Configure `DEMO_DATASTORE_ID` in the shell or untracked `.env`. As a separate operator action against the intended demo instance, run Cypher below with the same UUID in place of the example. For the bundled database, use `docker compose exec neo4j cypher-shell -u neo4j` and enter the configured password when prompted.
+
+```cypher
+CREATE (:FraudGraphDatastoreIdentity {
+  role: 'demo', instanceId: '25a53ccc-5680-4303-a611-10aa3a483557'
+});
+```
+
+Provision exactly one marker. Inspect the marker on an existing volume before restarting the API. A missing, duplicate or mismatched marker blocks startup; the API never creates or replaces it. An administrator with write access can change the marker, so this check detects misrouting and does not protect against a compromised database administrator.
+
 ### Isolated import development profile
 
 The default `demo` profile includes the financial workspace and synthetic CSV preview. The `import` profile runs the internal persistence foundation against a separate Neo4j Community instance and volume. It denies HTTP requests and exposes no import persistence endpoint.
 
-Set a dedicated development `IMPORT_NEO4J_PASSWORD` in your shell or untracked `.env`, then run:
+Set dedicated `IMPORT_NEO4J_PASSWORD` and `IMPORT_DATASTORE_ID` values. Start only the database, then provision its marker with role `import` and its own UUID. Use `docker compose -p fraudgraph-import -f docker-compose.import.yml exec import-db cypher-shell -u neo4j` for the operator step. Start the API after provisioning.
 
 ```bash
+docker compose -p fraudgraph-import -f docker-compose.import.yml up -d --wait import-db
 docker compose -p fraudgraph-import -f docker-compose.import.yml up --build
 ```
 
@@ -168,7 +183,6 @@ Recommended end-to-end test path:
 
 - Start `docker compose up --build`.
 - Use Playwright to open `/`, verify dashboard metrics render, navigate to Alerts, open `alert-001`, then verify the investigation graph and recommended actions are visible.
-- Add a Neo4j Testcontainers suite for repository Cypher tests in CI if this project is extended beyond portfolio scope.
 
 ## Screenshots
 

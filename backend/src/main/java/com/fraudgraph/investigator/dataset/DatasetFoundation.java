@@ -19,27 +19,64 @@ class DatasetFoundation {
             .withTimeout(Duration.ofSeconds(10)).build();
     private final Driver driver;
 
-    DatasetFoundation(Driver driver) {
+    DatasetFoundation(Driver driver, com.fraudgraph.investigator.config.DatastoreIdentity verifiedIdentity) {
         this.driver = driver;
     }
 
     void initializeSchema() {
         try (var session = driver.session()) {
-            for (String statement : new String[] {
-                    "CREATE CONSTRAINT dataset_id IF NOT EXISTS FOR (d:Dataset) REQUIRE d.datasetId IS UNIQUE",
-                    """
-                    CREATE CONSTRAINT dataset_version_id IF NOT EXISTS FOR (v:DatasetVersion)
-                    REQUIRE (v.datasetId, v.versionId) IS UNIQUE
-                    """,
-                    """
-                    CREATE CONSTRAINT imported_event_id IF NOT EXISTS FOR (e:Event)
-                    REQUIRE (e.datasetId, e.versionId, e.namespaceKey, e.externalEventId) IS UNIQUE
-                    """
-            }) {
-                session.run(statement, DEADLINE).consume();
+            var expected = java.util.List.of(
+                    new Constraint("dataset_id", "Dataset", java.util.List.of("datasetId")),
+                    new Constraint("dataset_version_id", "DatasetVersion", java.util.List.of("datasetId", "versionId")),
+                    new Constraint("imported_event_id", "Event",
+                            java.util.List.of("datasetId", "versionId", "namespaceKey", "externalEventId")));
+            for (var key : expected) {
+                verifyConstraint(session, key, false);
+            }
+            for (var key : expected) {
+                String properties = String.join(", ", key.properties().stream().map(property -> "n." + property).toList());
+                session.run("CREATE CONSTRAINT " + key.name() + " IF NOT EXISTS FOR (n:" + key.label()
+                        + ") REQUIRE (" + properties + ") IS UNIQUE", DEADLINE).consume();
+            }
+            session.run("CALL db.awaitIndexes(8)", DEADLINE).consume();
+            for (var key : expected) {
+                verifyConstraint(session, key, true);
+            }
+        } catch (Neo4jException failure) {
+            throw new IllegalStateException("Dataset schema initialization failed");
+        }
+    }
+
+    private static void verifyConstraint(org.neo4j.driver.Session session, Constraint key, boolean ready) {
+        var rows = session.run("""
+                SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties, ownedIndex
+                WHERE name = $name RETURN *
+                """, Map.of("name", key.name()), DEADLINE).list();
+        if (rows.isEmpty() && !ready) {
+            return;
+        }
+        if (rows.size() != 1 || !signature(rows.getFirst(), key, "UNIQUENESS")
+                || rows.getFirst().get("ownedIndex").isNull()) {
+            throw new IllegalStateException("Incompatible dataset constraint: " + key.name());
+        }
+        if (ready) {
+            var indexes = session.run("""
+                    SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties, owningConstraint, state
+                    WHERE name = $index AND owningConstraint = $name AND state = 'ONLINE' RETURN *
+                    """, Map.of("index", rows.getFirst().get("ownedIndex").asString(), "name", key.name()), DEADLINE).list();
+            if (indexes.size() != 1 || !signature(indexes.getFirst(), key, "RANGE")) {
+                throw new IllegalStateException("Dataset index unavailable: " + key.name());
             }
         }
     }
+
+    private static boolean signature(org.neo4j.driver.Record row, Constraint key, String type) {
+        return row.get("type").asString().equals(type) && row.get("entityType").asString().equals("NODE")
+                && row.get("labelsOrTypes").asList(org.neo4j.driver.Value::asString).equals(java.util.List.of(key.label()))
+                && row.get("properties").asList(org.neo4j.driver.Value::asString).equals(key.properties());
+    }
+
+    private record Constraint(String name, String label, java.util.List<String> properties) {}
 
     static Scope scope(String datasetId, String versionId) {
         var actor = SecurityContextHolder.getContext().getAuthentication();

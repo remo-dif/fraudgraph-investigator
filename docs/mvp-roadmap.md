@@ -14,6 +14,8 @@ The first milestone is one synthetic dataset, predefined CSV validation, isolate
 
 Working branch: `feature/phase-1a-persistence-foundation`.
 
+Startup requires an operator-provisioned datastore role and UUID. Persistence readiness requires the exact Community constraint signatures and online backing indexes. See the [remediation record](reviews/phase-1a-remediation.md) for current evidence and merge gates.
+
 PR title: `feat: phase 1A - dataset persistence foundation`.
 
 Objective: boot the import profile against its own Community instance and prove a minimal owned dataset/version graph write and scoped read through internal test fixtures. Example changed components are `application-demo.yml`, `application-import.yml`, profile registration for legacy controllers/seeder/security, `dataset/access`, `dataset/persistence`, versioned Cypher schema resources, backend Gradle integration test task and CI. Preserve the synthetic preview and existing demo smoke.

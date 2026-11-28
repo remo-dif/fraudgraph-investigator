@@ -74,11 +74,21 @@ jobs:
         with:
           gradle-version: '8.14.3'
       - run: docker info
-      - run: gradle :backend:neo4jIntegrationTest --no-daemon
+      - run: gradle :backend:clean :backend:neo4jIntegrationTest --no-daemon --no-build-cache --rerun-tasks
+      - run: python3 scripts/verify-neo4j-results.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neo4j-integration-results
+          path: |
+            backend/build/test-results/neo4jIntegrationTest
+            backend/build/reports/tests/neo4jIntegrationTest
 
   compose:
     name: Docker Compose build and smoke test
     runs-on: ubuntu-latest
+    env:
+      DEMO_DATASTORE_ID: 25a53ccc-5680-4303-a611-10aa3a483557
     needs:
       - frontend
       - backend
@@ -93,25 +103,17 @@ jobs:
       - name: Build Compose images
         run: docker compose build
 
+      - name: Bootstrap disposable demo datastore
+        run: |
+          docker compose up -d --wait neo4j
+          docker compose exec -T neo4j cypher-shell -u neo4j -p fraudgraph-local-password \
+            "CREATE (:FraudGraphDatastoreIdentity {role:'demo',instanceId:'$DEMO_DATASTORE_ID'})"
+
       - name: Start stack
         run: docker compose up -d neo4j backend frontend
 
-      - name: Wait for API health
-        shell: bash
-        run: |
-          for attempt in {1..36}; do
-            if curl -fsS http://localhost:8080/actuator/health | grep -q '"status":"UP"'; then
-              exit 0
-            fi
-            sleep 5
-          done
-          docker compose logs backend
-          exit 1
-
       - name: Smoke test API endpoints
-        run: |
-          curl -fsS http://localhost:8080/api/dashboard/summary
-          curl -fsS http://localhost:8080/api/hypergraph/cases/case-seed-001
+        run: python3 scripts/demo-smoke.py
 
       - name: Show logs on failure
         if: failure()

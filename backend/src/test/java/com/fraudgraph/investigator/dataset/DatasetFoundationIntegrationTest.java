@@ -25,6 +25,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.testcontainers.containers.Neo4jContainer;
 
 class DatasetFoundationIntegrationTest {
+    private static final String DEMO_ID = "25a53ccc-5680-4303-a611-10aa3a483557";
+    private static final String IMPORT_ID = "3991f65e-febe-4ea4-8f24-3ef47ea7658c";
     private static final String DIGEST = "a".repeat(64);
     private static final DatasetFoundation.Event EVENT = new DatasetFoundation.Event(
             "source", "same-event", Instant.parse("2026-01-01T12:00:00Z"), CsvPreviewValidator.EventType.ACTIVITY);
@@ -37,25 +39,34 @@ class DatasetFoundationIntegrationTest {
     @Test
     void verifiesPhysicalIsolationAndScopedPersistence() throws Exception {
         try (var imported = new Neo4jContainer<>("neo4j:5.26-community").withAdminPassword("import-test-password");
-             var demo = new Neo4jContainer<>("neo4j:5.24-community").withAdminPassword("fraudgraph-local-password")) {
+             var demo = new Neo4jContainer<>("neo4j:5.24-community").withAdminPassword("demo-test-password")) {
             imported.start();
             demo.start();
+            assertRejectedWithoutChanges(imported, "import", "import-test-password", IMPORT_ID);
+            mark(imported, "import", IMPORT_ID, "import-test-password");
+            mark(demo, "demo", DEMO_ID, "demo-test-password");
+            assertRejectedWithoutChanges(imported, "demo", "import-test-password", IMPORT_ID);
+            assertRejectedWithoutChanges(demo, "import", "demo-test-password", DEMO_ID);
+            assertRejectedWithoutChanges(imported, "import", "import-test-password", DEMO_ID);
+            assertRejectedWithoutChanges(imported, "import", "import-test-password", "");
+            assertRejectedWithoutChanges(imported, "import", "import-test-password", "invalid");
             try (var demoApp = app().run("--server.port=0", "--spring.profiles.active=demo", "--spring.neo4j.uri=" + demo.getBoltUrl(),
-                    "--spring.neo4j.authentication.password=fraudgraph-local-password");
+                    "--spring.neo4j.authentication.password=demo-test-password", "--DEMO_DATASTORE_ID=" + DEMO_ID);
                  var importApp = app().run("--server.port=0", "--spring.profiles.active=import",
                     "--IMPORT_NEO4J_URI=" + imported.getBoltUrl(), "--IMPORT_NEO4J_USERNAME=neo4j",
-                    "--IMPORT_NEO4J_PASSWORD=import-test-password")) {
+                    "--IMPORT_NEO4J_PASSWORD=import-test-password", "--IMPORT_DATASTORE_ID=" + IMPORT_ID)) {
                 assertThat(demoApp.getBeansOfType(DataSeeder.class)).hasSize(1);
                 assertThat(importApp.getBeansOfType(DataSeeder.class)).isEmpty();
                 assertThat(importApp.containsBean("dashboardController")).isFalse();
                 assertThat(importApp.containsBean("datasetPreviewController")).isFalse();
+                assertThat(importApp.getBeansOfType(com.fraudgraph.investigator.repository.CaseRepository.class)).isEmpty();
                 int port = ((ServletWebServerApplicationContext) importApp).getWebServer().getPort();
                 var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/datasets/preview"))
                         .POST(HttpRequest.BodyPublishers.noBody()).build();
                 assertThat(HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding())
                         .statusCode()).isIn(401, 403);
                 try (var wrong = GraphDatabase.driver(imported.getBoltUrl(),
-                        AuthTokens.basic("neo4j", "fraudgraph-local-password"))) {
+                        AuthTokens.basic("neo4j", "demo-test-password"))) {
                     assertThatThrownBy(wrong::verifyConnectivity).isInstanceOf(org.neo4j.driver.exceptions.AuthenticationException.class);
                 }
 
@@ -74,14 +85,41 @@ class DatasetFoundationIntegrationTest {
                     assertThat(session.run("MATCH (n:Customer) RETURN count(n)").single().get(0).asLong()).isZero();
                 }
                 assertThatThrownBy(() -> DatasetFoundation.scope("a", "v1")).isInstanceOf(AccessDeniedException.class);
+                SecurityContextHolder.getContext().setAuthentication(
+                        UsernamePasswordAuthenticationToken.authenticated("without-authority", null, List.of()));
+                assertThatThrownBy(() -> DatasetFoundation.scope("a", "v1")).isInstanceOf(AccessDeniedException.class);
                 actor("alice");
                 var a = DatasetFoundation.scope("a", "v1");
+                var other = new DatasetFoundation.Event(EVENT.namespaceKey(), EVENT.externalEventId(),
+                        EVENT.observedAt().plusSeconds(1), CsvPreviewValidator.EventType.REWARD);
                 foundation.create(a, "1", DIGEST, DIGEST, EVENT);
-                foundation.create(DatasetFoundation.scope("a", "v2"), "1", DIGEST, DIGEST, EVENT);
+                foundation.create(DatasetFoundation.scope("a", "v2"), "1", DIGEST, DIGEST, other);
                 assertThat(foundation.find(a, "source", "same-event")).contains(EVENT);
+                assertThat(foundation.find(DatasetFoundation.scope("a", "v2"), "source", "same-event")).contains(other);
+                try (var session = driver.session()) {
+                    for (String duplicate : List.of(
+                            "CREATE (:Dataset {datasetId:'a'})",
+                            "CREATE (:DatasetVersion {datasetId:'a',versionId:'v1'})",
+                            "CREATE (:Event {datasetId:'a',versionId:'v1',namespaceKey:'source',externalEventId:'same-event'})")) {
+                        assertThatThrownBy(() -> session.run(duplicate).consume())
+                                .isInstanceOf(org.neo4j.driver.exceptions.ClientException.class);
+                    }
+                }
                 assertThatThrownBy(() -> foundation.create(a, "1", DIGEST, DIGEST, EVENT))
                         .isInstanceOf(IllegalStateException.class).hasMessage("Dataset write failed");
                 assertThatThrownBy(() -> DatasetFoundation.scope("", "v1")).isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> DatasetFoundation.scope("a", "")).isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> foundation.create(a, "", DIGEST, DIGEST, EVENT)).isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> foundation.create(a, "1", "", DIGEST, EVENT)).isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> foundation.create(a, "1", DIGEST, "", EVENT)).isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> new DatasetFoundation.Event("", "id", EVENT.observedAt(), EVENT.type()))
+                        .isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> new DatasetFoundation.Event("source", "", EVENT.observedAt(), EVENT.type()))
+                        .isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> new DatasetFoundation.Event("source", "id", null, EVENT.type()))
+                        .isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> new DatasetFoundation.Event("source", "id", EVENT.observedAt(), null))
+                        .isInstanceOf(IllegalArgumentException.class);
                 var rollback = DatasetFoundation.scope("rollback", "v1");
                 assertThatThrownBy(() -> foundation.create(rollback, "1", DIGEST, DIGEST, EVENT,
                         () -> { throw new IllegalStateException("Injected failure"); }))
@@ -92,7 +130,7 @@ class DatasetFoundationIntegrationTest {
 
                 actor("bob");
                 var b = DatasetFoundation.scope("b", "v1");
-                foundation.create(b, "1", DIGEST, DIGEST, EVENT);
+                foundation.create(b, "1", DIGEST, DIGEST, other);
                 var inaccessible = DatasetFoundation.scope("a", "v3");
                 assertThatThrownBy(() -> foundation.create(inaccessible, "1", DIGEST, DIGEST, EVENT))
                         .isInstanceOf(AccessDeniedException.class);
@@ -114,7 +152,18 @@ class DatasetFoundationIntegrationTest {
                 }
                 assertThat(foundation.find(b, "source", "foreign-event")).isEmpty();
                 assertThat(foundation.find(b, "source", "wrong-version")).isEmpty();
-                assertThat(foundation.find(b, "source", "same-event")).contains(EVENT);
+                assertThat(foundation.find(b, "source", "same-event")).contains(other);
+                verifyReadGuards(foundation, driver, b, other);
+                verifyCompetingWrites(foundation, driver);
+            }
+            try (var driver = GraphDatabase.driver(imported.getBoltUrl(), AuthTokens.basic("neo4j", "import-test-password"));
+                 var session = driver.session()) {
+                session.run("DROP CONSTRAINT imported_event_id").consume();
+                session.run("CREATE CONSTRAINT imported_event_id FOR (e:WrongLabel) REQUIRE e.wrong IS UNIQUE").consume();
+                assertThatThrownBy(() -> start(imported, "import", "import-test-password", IMPORT_ID))
+                        .hasStackTraceContaining("Incompatible dataset constraint: imported_event_id");
+                assertThat(session.run("SHOW CONSTRAINTS YIELD name,labelsOrTypes WHERE name='imported_event_id' RETURN labelsOrTypes")
+                        .single().get(0).asList(org.neo4j.driver.Value::asString)).containsExactly("WrongLabel");
             }
         }
     }
@@ -130,6 +179,98 @@ class DatasetFoundationIntegrationTest {
 
     private SpringApplicationBuilder app() {
         return new SpringApplicationBuilder(FraudGraphInvestigatorApplication.class);
+    }
+
+    private void verifyReadGuards(DatasetFoundation foundation, Driver driver, DatasetFoundation.Scope scope,
+                                  DatasetFoundation.Event expected) {
+        try (var session = driver.session()) {
+            for (String[] mutation : List.of(
+                    new String[]{"MATCH (d:Dataset {datasetId:'b'}) SET d.lifecycleState='DISABLED'",
+                            "MATCH (d:Dataset {datasetId:'b'}) SET d.lifecycleState='ACTIVE'"},
+                    new String[]{"MATCH (v:DatasetVersion {datasetId:'b',versionId:'v1'}) SET v.state='DRAFT'",
+                            "MATCH (v:DatasetVersion {datasetId:'b',versionId:'v1'}) SET v.state='PUBLISHED'"},
+                    new String[]{"MATCH (:Dataset {datasetId:'b'})-[r:HAS_VERSION]->() SET r.datasetId='wrong'",
+                            "MATCH (:Dataset {datasetId:'b'})-[r:HAS_VERSION]->() SET r.datasetId='b'"},
+                    new String[]{"MATCH (:DatasetVersion {datasetId:'b'})-[r:CONTAINS_EVENT]->(:Event {datasetId:'b',externalEventId:'same-event'}) SET r.versionId='wrong'",
+                            "MATCH (:DatasetVersion {datasetId:'b'})-[r:CONTAINS_EVENT]->(:Event {datasetId:'b',externalEventId:'same-event'}) SET r.versionId='v1'"},
+                    new String[]{"MATCH (:Dataset {datasetId:'b'})-[:HAS_VERSION]->(v:DatasetVersion) SET v.datasetId='wrong'",
+                            "MATCH (:Dataset {datasetId:'b'})-[:HAS_VERSION]->(v:DatasetVersion) SET v.datasetId='b'"})) {
+                session.run(mutation[0]).consume();
+                assertThat(foundation.find(scope, "source", "same-event")).isEmpty();
+                session.run(mutation[1]).consume();
+                assertThat(foundation.find(scope, "source", "same-event")).contains(expected);
+            }
+            session.run("MATCH (d:Dataset {datasetId:'b'}) SET d.lifecycleState='DISABLED'").consume();
+            assertThatThrownBy(() -> foundation.create(DatasetFoundation.scope("b", "v3"), "1", DIGEST, DIGEST, EVENT))
+                    .isInstanceOf(AccessDeniedException.class);
+        }
+    }
+
+    private void verifyCompetingWrites(DatasetFoundation foundation, Driver driver) throws Exception {
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Boolean> write = () -> {
+                actor("race-owner");
+                try {
+                    start.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    foundation.create(DatasetFoundation.scope("race", "v1"), "1", DIGEST, DIGEST, EVENT);
+                    return true;
+                } catch (IllegalStateException failure) {
+                    assertThat(failure).hasMessage("Dataset write failed");
+                    return false;
+                } finally {
+                    clearActor();
+                }
+            };
+            var first = workers.submit(write);
+            var second = workers.submit(write);
+            assertThat(List.of(first.get(30, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(30, java.util.concurrent.TimeUnit.SECONDS))).containsExactlyInAnyOrder(true, false);
+        }
+        try (var session = driver.session()) {
+            assertThat(session.run("MATCH (n {datasetId:'race'}) RETURN count(n)").single().get(0).asLong()).isEqualTo(3);
+            assertThat(session.run("MATCH ()-[r {datasetId:'race'}]->() RETURN count(r)").single().get(0).asLong()).isEqualTo(2);
+            assertThat(session.run("""
+                    MATCH (:Dataset {datasetId:'race'})-[:HAS_VERSION]->(:DatasetVersion)-[:CONTAINS_EVENT]->(:Event)
+                    RETURN count(*)
+                    """).single().get(0).asLong()).isEqualTo(1);
+        }
+    }
+
+    private void mark(Neo4jContainer<?> db, String role, String id, String password) {
+        try (var driver = GraphDatabase.driver(db.getBoltUrl(), AuthTokens.basic("neo4j", password));
+             var session = driver.session()) {
+            session.run("CREATE (:FraudGraphDatastoreIdentity {role:$role,instanceId:$id})",
+                    java.util.Map.of("role", role, "id", id)).consume();
+        }
+    }
+
+    private org.springframework.context.ConfigurableApplicationContext start(
+            Neo4jContainer<?> db, String profile, String password, String id) {
+        String[] settings = profile.equals("demo")
+                ? new String[] {"--spring.neo4j.uri=" + db.getBoltUrl(),
+                    "--spring.neo4j.authentication.password=" + password, "--DEMO_DATASTORE_ID=" + id}
+                : new String[] {"--IMPORT_NEO4J_URI=" + db.getBoltUrl(), "--IMPORT_NEO4J_USERNAME=neo4j",
+                    "--IMPORT_NEO4J_PASSWORD=" + password, "--IMPORT_DATASTORE_ID=" + id};
+        var args = new java.util.ArrayList<>(List.of(settings));
+        args.add("--server.port=0");
+        args.add("--spring.profiles.active=" + profile);
+        return app().run(args.toArray(String[]::new));
+    }
+
+    private void assertRejectedWithoutChanges(Neo4jContainer<?> db, String profile, String password, String id) {
+        try (var driver = GraphDatabase.driver(db.getBoltUrl(), AuthTokens.basic("neo4j", password));
+             var session = driver.session()) {
+            var before = session.run("MATCH (n) RETURN labels(n),properties(n) ORDER BY elementId(n)").list();
+            var schema = session.run("SHOW CONSTRAINTS YIELD name RETURN name ORDER BY name").list();
+            assertThatThrownBy(() -> {
+                try (var unexpected = start(db, profile, password, id)) {
+                    throw new AssertionError("Unexpected startup");
+                }
+            }).hasStackTraceContaining(id.length() == 36 ? "Datastore identity mismatch" : "Valid datastore instance identity required");
+            assertThat(session.run("MATCH (n) RETURN labels(n),properties(n) ORDER BY elementId(n)").list()).isEqualTo(before);
+            assertThat(session.run("SHOW CONSTRAINTS YIELD name RETURN name ORDER BY name").list()).isEqualTo(schema);
+        }
     }
 
     private void actor(String subject) {

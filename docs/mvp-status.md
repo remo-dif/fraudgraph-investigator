@@ -9,7 +9,7 @@ Source baseline: `feature/dataset-ingestion` at `75cfa70`. This is the authorita
 | Status | Capability |
 | --- | --- |
 | Implemented | Financial demo with Neo4j, cases, graph and hypergraph. Separate synthetic CSV preview API with a configured bearer credential, multipart size settings, normalized sample and structured validation errors. |
-| Verified | On the Phase 1A working tree, the backend fast suite and both mandatory Testcontainers tests passed locally with Gradle 8.14.3 and Java 21. Both Compose configurations validated. The full demo Compose CI smoke and hosted checks have not run on this working tree. Earlier frontend build/tests were on `2145aed`. |
+| Verified | On the Phase 1A remediation working tree, the backend fast suite, both mandatory Testcontainers cases, XML evidence verification, both Compose validations and the seed-aware local demo API smoke passed. Hosted checks and required status configuration remain open. See the [remediation record](reviews/phase-1a-remediation.md). |
 | Planned | Profile and instance isolation, principal and owner checks, versioned Neo4j storage, atomic publication and revocation, exact search, dated evidence, JSON export and synthetic E2E. See the [roadmap](mvp-roadmap.md). |
 | Deferred | Advanced entity resolution, fuzzy matching, fraud scoring, community detection, exposure totals, mapping UI, connectors, GDS, PDF, multi-tenant SaaS, billing and cross-customer matching. |
-| Blocked | Real customer intake remains blocked pending verified pilot ingress, secret handling, authorization, resource budgets, audit, retention, deletion and backup restore. Phase 1A implementation awaits review approval. |
+| Blocked | Real customer intake remains blocked pending verified pilot ingress, secret handling, authorization, resource budgets, audit, retention, deletion and backup restore. Phase 1A merge awaits targeted review and hosted verification. |
