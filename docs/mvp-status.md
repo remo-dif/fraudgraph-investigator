@@ -4,12 +4,12 @@ Phase 1A adds the separate import profile and Compose stack, named Community con
 
 Phase 1B still owns CSV publication, request budgets, deletion and revocation. Customer data remains blocked. Production identity provider, runtime credential privileges, capacity budgets, retention and recovery remain open.
 
-Source baseline: `feature/dataset-ingestion` at `75cfa70`. This is the authoritative implementation status for the investigative search milestone.
+Phase 1A baseline: PR #27 at `8dadf22db75380f59a904f78e72ec5d67fcf7193`. The earlier synthetic preview baseline was `75cfa70`.
 
 | Status | Capability |
 | --- | --- |
-| Implemented | Financial demo with Neo4j, cases, graph and hypergraph. Separate synthetic CSV preview API with a configured bearer credential, multipart size settings, normalized sample and structured validation errors. |
-| Verified | On the Phase 1A remediation working tree, the backend fast suite, both mandatory Testcontainers cases, XML evidence verification, both Compose validations and the seed-aware local demo API smoke passed. Hosted checks and required status configuration remain open. See the [remediation record](reviews/phase-1a-remediation.md). |
-| Planned | Profile and instance isolation, principal and owner checks, versioned Neo4j storage, atomic publication and revocation, exact search, dated evidence, JSON export and synthetic E2E. See the [roadmap](mvp-roadmap.md). |
+| Implemented | Financial demo and bearer-protected synthetic CSV preview. Phase 1A adds isolated demo/import profiles and stores, independently provisioned datastore identity, verified Community schema, internal actor/owner-scoped Dataset, DatasetVersion and Event persistence, and deny-all import HTTP. |
+| Verified | Independent local follow-up passed backend and Neo4j suites on `ba3022f`. All five hosted checks passed on `8dadf22`, which adds only the historical follow-up report. GitHub confirmed the ruleset is effective on main. See [governance verification](reviews/phase-1a-governance-verification.md). |
+| Planned | Phase 1B fixed-template CSV publication, upload budgets, retry idempotency, revocation and deletion. Phase 1C exact search, dated evidence, JSON export and synthetic E2E. See the [roadmap](mvp-roadmap.md). |
 | Deferred | Advanced entity resolution, fuzzy matching, fraud scoring, community detection, exposure totals, mapping UI, connectors, GDS, PDF, multi-tenant SaaS, billing and cross-customer matching. |
-| Blocked | Real customer intake remains blocked pending verified pilot ingress, secret handling, authorization, resource budgets, audit, retention, deletion and backup restore. Phase 1A merge awaits targeted review and hosted verification. |
+| Blocked | Real customer intake remains blocked pending verified pilot ingress, secret handling, authorization, resource budgets, audit, retention, deletion and backup restore. The Phase 1A PR remains open for an explicit maintainer merge. |
