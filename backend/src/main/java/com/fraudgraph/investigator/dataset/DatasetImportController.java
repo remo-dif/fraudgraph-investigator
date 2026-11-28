@@ -2,6 +2,9 @@ package com.fraudgraph.investigator.dataset;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.function.Supplier;
@@ -20,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Profile("import")
 @RequestMapping("/api/datasets")
 class DatasetImportController {
+    private static final long BODY_BUDGET = Duration.ofSeconds(5).toNanos();
     private final DatasetImport datasets;
     private final Semaphore admission = new Semaphore(1);
 
@@ -29,7 +33,7 @@ class DatasetImportController {
 
     @PostMapping
     ResponseEntity<?> create() {
-        return admitted(() -> reply(201, new Created(datasets.createDataset())));
+        return reply(201, new Created(datasets.createDataset()));
     }
 
     @PostMapping(value = "/{id}/validation", consumes = "text/csv")
@@ -52,20 +56,38 @@ class DatasetImportController {
 
     @DeleteMapping("/{id}")
     ResponseEntity<?> delete(@PathVariable UUID id) {
-        return admitted(() -> {
-            datasets.delete(id);
-            return reply(204, null);
-        });
+        datasets.delete(id);
+        return reply(204, null);
     }
 
     private static byte[] read(HttpServletRequest request) {
+        if (request.getContentLengthLong() > CanonicalDataset.BYTE_LIMIT) {
+            throw new TooLarge();
+        }
+        long started = System.nanoTime();
         try {
-            byte[] bytes = request.getInputStream().readNBytes(CanonicalDataset.BYTE_LIMIT + 1);
-            if (bytes.length > CanonicalDataset.BYTE_LIMIT) {
-                throw new TooLarge();
+            var input = request.getInputStream();
+            var body = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            for (;;) {
+                int count = input.read(buffer, 0, Math.min(buffer.length, CanonicalDataset.BYTE_LIMIT + 1 - body.size()));
+                if (System.nanoTime() - started >= BODY_BUDGET) {
+                    throw new UploadTimeout();
+                }
+                if (count < 0) {
+                    return body.toByteArray();
+                }
+                if (body.size() + count > CanonicalDataset.BYTE_LIMIT) {
+                    throw new TooLarge();
+                }
+                body.write(buffer, 0, count);
             }
-            return bytes;
         } catch (IOException failure) {
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof SocketTimeoutException) {
+                    throw new UploadTimeout();
+                }
+            }
             throw new IllegalArgumentException("Unreadable upload");
         }
     }
@@ -91,6 +113,11 @@ class DatasetImportController {
         return reply(413, new ErrorBody("UPLOAD_TOO_LARGE"));
     }
 
+    @ExceptionHandler(UploadTimeout.class)
+    ResponseEntity<?> uploadTimeout() {
+        return reply(408, new ErrorBody("UPLOAD_TIMEOUT"));
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, org.springframework.web.bind.MissingRequestHeaderException.class,
             org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
     ResponseEntity<?> invalid() {
@@ -111,4 +138,5 @@ class DatasetImportController {
     private record Validated(CanonicalDataset.Validation validation, String mappingDigest, String contractVersion) {}
     private record ErrorBody(String code) {}
     private static final class TooLarge extends RuntimeException {}
+    private static final class UploadTimeout extends RuntimeException {}
 }

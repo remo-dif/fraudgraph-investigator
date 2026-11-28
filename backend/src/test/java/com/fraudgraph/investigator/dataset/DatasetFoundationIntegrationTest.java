@@ -311,9 +311,63 @@ class DatasetFoundationIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(csv)).build(), HttpResponse.BodyHandlers.ofString());
         assertThat(published.statusCode()).isEqualTo(200);
         assertThat(published.body()).contains("versionId").doesNotContain("sentinel-account");
-        var deleted = client.send(HttpRequest.newBuilder(URI.create(base + "/" + httpId))
-                .header("Authorization", token).DELETE().build(), HttpResponse.BodyHandlers.ofString());
-        assertThat(deleted.statusCode()).isEqualTo(204);
+        verifySlowUploadDoesNotBlockRevocation(port, client, base, httpId, token);
+    }
+
+    private void verifySlowUploadDoesNotBlockRevocation(int port, HttpClient client, String base,
+                                                        String id, String token) throws Exception {
+        URI validation = URI.create(base + "/" + id + "/validation");
+        var unsupported = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
+                .header("Content-Type", "multipart/form-data; boundary=sentinel-boundary")
+                .POST(HttpRequest.BodyPublishers.ofString("private-sentinel")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(unsupported.statusCode()).isEqualTo(415);
+        assertThat(unsupported.body()).contains("UNSUPPORTED_UPLOAD_MEDIA").doesNotContain("private-sentinel");
+
+        try (var stalled = new java.net.Socket("localhost", port)) {
+            stalled.setSoTimeout(5_000);
+            stalled.getOutputStream().write(("""
+                    POST %s HTTP/1.1\r
+                    Host: localhost:%d\r
+                    Authorization: %s\r
+                    Content-Type: text/csv\r
+                    Content-Length: 32\r
+                    Expect: 100-continue\r
+                    Connection: close\r
+                    \r
+                    """).formatted(validation.getRawPath(), port, token)
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            var response = new java.io.BufferedReader(new java.io.InputStreamReader(stalled.getInputStream(),
+                    java.nio.charset.StandardCharsets.US_ASCII));
+            assertThat(response.readLine()).contains(" 100 ");
+            assertThat(response.readLine()).isEmpty();
+            stalled.getOutputStream().write('x');
+            int status = 0;
+            for (int attempt = 0; attempt < 10 && status != 429; attempt++) {
+                status = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
+                        .header("Content-Type", "text/csv").timeout(java.time.Duration.ofSeconds(3))
+                        .POST(HttpRequest.BodyPublishers.ofString("invalid")).build(),
+                        HttpResponse.BodyHandlers.discarding()).statusCode();
+                if (status != 429) {
+                    Thread.sleep(25);
+                }
+            }
+            assertThat(status).isEqualTo(429);
+            var deleted = client.send(HttpRequest.newBuilder(URI.create(base + "/" + id))
+                    .header("Authorization", token).timeout(java.time.Duration.ofSeconds(3)).DELETE().build(),
+                    HttpResponse.BodyHandlers.discarding());
+            assertThat(deleted.statusCode()).isEqualTo(204);
+            // Verify bounded connection teardown, including when the connector owns the response.
+            while (response.readLine() != null) {
+                // The socket deadline fails the test if the stalled connection remains open.
+            }
+        }
+
+        var afterward = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
+                .header("Content-Type", "text/csv").POST(HttpRequest.BodyPublishers.ofString("invalid")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(afterward.statusCode()).isEqualTo(404);
+        assertThat(afterward.body()).contains("DATASET_UNAVAILABLE");
     }
 
     @Test
