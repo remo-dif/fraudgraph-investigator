@@ -1,6 +1,7 @@
 package com.fraudgraph.investigator.dataset;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.ByteArrayOutputStream;
 import java.net.SocketTimeoutException;
@@ -25,10 +26,12 @@ import org.springframework.web.bind.annotation.RestController;
 class DatasetImportController {
     private static final long BODY_BUDGET = Duration.ofSeconds(5).toNanos();
     private final DatasetImport datasets;
+    private final ImportReceiptBoundary receipts;
     private final Semaphore admission = new Semaphore(1);
 
-    DatasetImportController(DatasetImport datasets) {
+    DatasetImportController(DatasetImport datasets, ImportReceiptBoundary receipts) {
         this.datasets = datasets;
+        this.receipts = receipts;
     }
 
     @PostMapping
@@ -39,7 +42,11 @@ class DatasetImportController {
     @PostMapping(value = "/{id}/validation", consumes = "text/csv")
     ResponseEntity<?> validate(@PathVariable UUID id, HttpServletRequest request) {
         return admitted(() -> {
-            var result = datasets.validate(id, read(request));
+            byte[] bytes = read(request);
+            if (!receipts.enter(request)) {
+                return busy();
+            }
+            var result = datasets.validate(id, bytes);
             return reply(result.errors().isEmpty() ? 200 : 422, new Validated(result,
                     CanonicalDataset.MAPPING, CanonicalDataset.CONTRACT));
         });
@@ -51,11 +58,20 @@ class DatasetImportController {
                               @RequestHeader("X-Content-Sha256") String digest,
                               @RequestHeader("X-Mapping-Sha256") String mapping,
                               @RequestHeader("X-Contract-Version") String contract) {
-        return admitted(() -> reply(200, new Published(datasets.publish(id, namespace, read(request), digest, mapping, contract))));
+        return admitted(() -> {
+            byte[] bytes = read(request);
+            if (!receipts.enter(request)) {
+                return busy();
+            }
+            return reply(200, new Published(datasets.publish(id, namespace, bytes, digest, mapping, contract)));
+        });
     }
 
     @DeleteMapping("/{id}")
-    ResponseEntity<?> delete(@PathVariable UUID id) {
+    ResponseEntity<?> delete(@PathVariable UUID id, HttpServletRequest request) {
+        if (!receipts.enter(request)) {
+            return busy();
+        }
         datasets.delete(id);
         return reply(204, null);
     }
@@ -94,13 +110,17 @@ class DatasetImportController {
 
     private ResponseEntity<?> admitted(Supplier<ResponseEntity<?>> action) {
         if (!admission.tryAcquire()) {
-            return reply(429, new ErrorBody("DATASET_BUSY"));
+            return busy();
         }
         try {
             return action.get();
         } finally {
             admission.release();
         }
+    }
+
+    private static ResponseEntity<?> busy() {
+        return reply(429, new ErrorBody("DATASET_BUSY"));
     }
 
     @ExceptionHandler(DatasetImport.Unavailable.class)

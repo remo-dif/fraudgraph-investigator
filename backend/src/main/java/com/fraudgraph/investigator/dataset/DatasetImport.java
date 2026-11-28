@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("import")
 class DatasetImport {
+    private static final int MAX_DATASETS_AND_TOMBSTONES = 100;
     private static final TransactionConfig DEADLINE = TransactionConfig.builder()
             .withTimeout(Duration.ofSeconds(10)).build();
     private final Driver driver;
@@ -28,6 +29,12 @@ class DatasetImport {
     UUID createDataset() {
         UUID id = UUID.randomUUID();
         write(tx -> {
+            // Serialize quota accounting across API processes using the single verified marker.
+            tx.run("MATCH (m:FraudGraphDatastoreIdentity) SET m.datasetQuotaLock=randomUUID() RETURN m.instanceId")
+                    .single();
+            if (tx.run("MATCH (d:Dataset) RETURN count(d)").single().get(0).asLong() >= MAX_DATASETS_AND_TOMBSTONES) {
+                throw new IllegalArgumentException("Synthetic datastore quota reached");
+            }
             tx.run("""
                     CREATE (:Dataset {datasetId:$dataset, ownerActorKey:$actor,
                         lifecycleState:'ACTIVE', createdAt:datetime()})

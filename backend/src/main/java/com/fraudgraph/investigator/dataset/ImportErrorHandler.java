@@ -12,12 +12,16 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @Profile("import")
 class ImportErrorHandler {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
-    ResponseEntity<?> unsupported() {
+    ResponseEntity<?> unsupported(jakarta.servlet.http.HttpServletRequest request,
+                                  jakarta.servlet.http.HttpServletResponse response) {
+        ImportReceiptBoundary.auditFailure(request, response, 415);
         return error(415, "UNSUPPORTED_UPLOAD_MEDIA");
     }
 
     @ExceptionHandler(Exception.class)
-    ResponseEntity<?> unexpected() {
+    ResponseEntity<?> unexpected(jakarta.servlet.http.HttpServletRequest request,
+                                 jakarta.servlet.http.HttpServletResponse response) {
+        ImportReceiptBoundary.auditFailure(request, response, 500);
         return error(500, "IMPORT_REQUEST_FAILED");
     }
 

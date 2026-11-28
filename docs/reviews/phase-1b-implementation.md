@@ -38,4 +38,24 @@ Both Compose configurations validated with a synthetic import password. The firs
 
 Follow-up verification in the Gradle 8.14.3/JDK 21 Docker runner: `gradle :backend:test :backend:neo4jIntegrationTest --no-daemon` and `python3 scripts/verify-neo4j-results.py` passed, including both mandatory integration cases. A temporary constraint forced publication rollback after writes had begun. The test observed only the pre-existing dataset and no scoped relationships, then published successfully on retry. A seeded DELETING state modeled interrupted cleanup and verified revocation, retry and tombstone-only state. An embedded HTTP test confirmed invalid timestamps return 422 without returning uploaded values.
 
-Outstanding before Phase 1B acceptance: measure increasing skewed fixture sizes and aggregate resource use; finish negative HTTP cases, interrupted requests and admission contention; verify concurrent deletion and publication; add safe failure audit metadata. Decide whether to accept the raw-CSV transport instead of multipart. Hosted CI and vulnerability scan findings remain unverified. Phase 1C search and reporting are deferred.
+## Receipt, audit and synthetic budget
+
+Validation and publication acquire a process-local receipt permit after reading the CSV. Deletion shares the permit, returns 429 when busy and otherwise revokes without waiting for an upload body. The permit is held through synchronous MVC serialization and servlet flush. Requests that fail in MVC log one event with a server-generated request ID and status only. No body, bearer credential, URI, digest or exception text is recorded by this audit. Connector and security-filter rejections may be outside MVC.
+
+Dataset creation serializes quota accounting against the verified datastore marker and caps the combined count at 100 datasets/tombstones. Tombstones consume quota until the synthetic datastore is reprovisioned. Keep one API process for this development profile. Raw CSV is the synthetic import transport. Multipart spool and part-count controls are replaced by rejecting multipart in import; the demo still accepts its existing multipart preview.
+
+The deterministic capacity fixture lives in `DatasetFoundationIntegrationTest.java`. It includes all 13 observed fields, ten repeating accounts and up to 90 rows sharing one device. The local Docker Engine 29.8.1 reports 20 CPUs and 16,572,067,840 bytes. Gradle 8.14.3/JDK 21 uses its default heap and Testcontainers runs Neo4j Community 5.26 with image defaults. The fixture measures cumulative validation and publication wall time plus stored node/edge counts. It excludes startup and cleanup.
+
+| Rows per version | Versions | Bytes per upload | Total time | Approx. rows/sec | Nodes | Edges |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 1 | 1,372 | 443 ms | 23 | 158 | 191 |
+| 50 | 1 | 6,332 | 607 ms | 82 | 718 | 951 |
+| 100 | 10 | 63,542 | 2,526 ms | 396 | 14,055 | 19,010 |
+
+The dense fixture varied the device, network and beneficiary field lengths without exceeding the canonical field cap. Neo4j's allocated `/data` disk usage increased from 528,424 to 529,640 KiB across the whole measurement including cleanup. The Java worker observed 67,346,344 bytes of used heap after the fixture. The container did not expose `memory.peak`. Neither sample establishes peak aggregate memory. The raw CSV handler creates no application spool files.
+
+The final working-tree run of `gradle :backend:test :backend:neo4jIntegrationTest --no-daemon` passed, and `python3 scripts/verify-neo4j-results.py` found four required passing cases. A real HTTP case checked the request ID and captured the sanitized failure log without either source sentinel. These are single-run local timings, not load-test percentiles.
+
+Both development images built with `docker compose -p phase1b-verification build backend frontend`. The temporary demo backend passed `python scripts/demo-smoke.py http://127.0.0.1:18080` with eight nodes and two hyperedges. Trivy 0.71.1 scanned each image with `image --image-src docker --scanners vuln --severity HIGH,CRITICAL`. The first backend attempt timed out downloading the Java database at 180s. A 420s retry completed and reported 15 Java findings (7 High and 8 Critical), including Jackson and Netty findings. Frontend scanning also reported findings in that severity filter, including the bundled Go-based tooling. The scan exit code is informational. Findings require triage before a merge-readiness decision.
+
+Remaining acceptance evidence includes hosted checks on the final SHA (no open Phase 1B PR was found), independent review of the raw-CSV decision and receipt behavior, security finding triage, and aggregate peak memory under load. The caps stay provisional. Phase 1C and customer-data intake remain closed.

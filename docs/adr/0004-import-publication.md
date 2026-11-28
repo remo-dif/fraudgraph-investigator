@@ -2,7 +2,7 @@
 
 Status: proposed.
 
-Phase 1B increment persists PUBLISHED attempt records atomically with their graph and uses a dataset lifecycle write lock. Validation is side-effect free. Deletion commits revocation before scoped transactional cleanup. A minimal owner-bound tombstone remains available for idempotent deletion. Failure audit metadata and transport/revocation race verification are still open.
+Phase 1B persists PUBLISHED attempt records atomically with their graph and uses a dataset lifecycle write lock. Validation is side-effect free. Deletion commits revocation before scoped transactional cleanup. A minimal owner-bound tombstone remains available for idempotent deletion. The synthetic profile uses raw CSV, with multipart and form parsing disabled. A process-local receipt guard coordinates validation/publication and revocation after upload reading, through MVC response flush. Busy operations return 429 and may be retried. This guarantee concerns handing a synchronous response to the server connector. It does not recall delivered bytes or coordinate multiple API replicas.
 
 Validate the fixed template without graph writes. Commit revalidates exact bytes against the same mapping and contract, with a server-derived owner and dataset scope. Use a unique attempt key composed of datasetId, source namespace, SHA-256 bytes digest, mapping digest and contract version. Record requester and safe timestamps, and authorize before looking up an attempt. Never expose digest existence across scopes.
 

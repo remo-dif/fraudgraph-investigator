@@ -54,8 +54,7 @@ class DatasetFoundationIntegrationTest {
                     "--spring.neo4j.authentication.password=demo-test-password", "--DEMO_DATASTORE_ID=" + DEMO_ID);
                  var importApp = app().run("--server.port=0", "--spring.profiles.active=import",
                     "--IMPORT_NEO4J_URI=" + imported.getBoltUrl(), "--IMPORT_NEO4J_USERNAME=neo4j",
-                    "--IMPORT_NEO4J_PASSWORD=import-test-password", "--IMPORT_DATASTORE_ID=" + IMPORT_ID,
-                    "--FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN=synthetic-only-integration-token-0123456789")) {
+                    "--IMPORT_NEO4J_PASSWORD=import-test-password", "--IMPORT_DATASTORE_ID=" + IMPORT_ID)) {
                 assertThat(demoApp.getBeansOfType(DataSeeder.class)).hasSize(1);
                 assertThat(importApp.getBeansOfType(DataSeeder.class)).isEmpty();
                 assertThat(importApp.containsBean("dashboardController")).isFalse();
@@ -159,7 +158,6 @@ class DatasetFoundationIntegrationTest {
                 verifyReadGuards(foundation, driver, b, other);
                 verifyCompetingWrites(foundation, driver);
                 var imports = importApp.getBean(DatasetImport.class);
-                verifySyntheticImport(imports, driver, port);
                 verifyImportRollbackAndCleanup(imports, driver);
             }
             try (var driver = GraphDatabase.driver(imported.getBoltUrl(), AuthTokens.basic("neo4j", "import-test-password"));
@@ -170,6 +168,24 @@ class DatasetFoundationIntegrationTest {
                         .hasStackTraceContaining("Incompatible dataset constraint: imported_event_id");
                 assertThat(session.run("SHOW CONSTRAINTS YIELD name,labelsOrTypes WHERE name='imported_event_id' RETURN labelsOrTypes")
                         .single().get(0).asList(org.neo4j.driver.Value::asString)).containsExactly("WrongLabel");
+            }
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void verifiesSyntheticPublicationAndHttpAdmission(org.springframework.boot.test.system.CapturedOutput output) throws Exception {
+        try (var db = new Neo4jContainer<>("neo4j:5.26-community").withAdminPassword("import-test-password")) {
+            db.start();
+            mark(db, "import", IMPORT_ID, "import-test-password");
+            try (var context = app().run("--server.port=0", "--spring.profiles.active=import",
+                    "--IMPORT_NEO4J_URI=" + db.getBoltUrl(), "--IMPORT_NEO4J_USERNAME=neo4j",
+                    "--IMPORT_NEO4J_PASSWORD=import-test-password", "--IMPORT_DATASTORE_ID=" + IMPORT_ID,
+                    "--FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN=synthetic-only-integration-token-0123456789")) {
+                int port = ((ServletWebServerApplicationContext) context).getWebServer().getPort();
+                verifySyntheticImport(context.getBean(DatasetImport.class), context.getBean(Driver.class), port);
+                assertThat(output.getAll()).contains("Synthetic dataset request failed: requestId=")
+                        .doesNotContain("sentinel-private", "sentinel-account");
             }
         }
     }
@@ -256,8 +272,59 @@ class DatasetFoundationIntegrationTest {
                 }
                 imports.delete(control);
                 assertTombstone(driver, control);
+                measureSyntheticCapacity(imports, driver, db);
             }
         }
+    }
+
+    private static void measureSyntheticCapacity(DatasetImport imports, Driver driver, Neo4jContainer<?> db)
+            throws Exception {
+        var startingDisk = db.execInContainer("du", "-sk", "/data");
+        assertThat(startingDisk.getExitCode()).isZero();
+        for (int count : List.of(10, 50, 100)) {
+            var dataset = imports.createDataset();
+            int versions = count == 100 ? 10 : 1;
+            long elapsed = 0;
+            int bytes = 0;
+            for (int revision = 0; revision < versions; revision++) {
+                var csv = new StringBuilder("account_id,event_id,event_type,timestamp,campaign_id,device_id,ip_token,beneficiary_id,reward_amount,payout_amount,currency,status,fraud_flag\n");
+                for (int i = 0; i < count; i++) {
+                    csv.append("account-").append(i % 10).append(",event-").append(i)
+                            .append(",REWARD,2026-01-01T00:00:00Z,campaign,device-").append(i < 90 ? 0 : i)
+                            .append(count == 100 ? "d".repeat(180) : "")
+                            .append(",shared-network").append(count == 100 ? "n".repeat(170) : "")
+                            .append(",beneficiary-").append(revision).append(count == 100 ? "b".repeat(160) : "")
+                            .append(",1.00,2.00,EUR,COMPLETED,false\n");
+                }
+                byte[] input = csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                bytes = input.length;
+                if (count == 100) {
+                    assertThat(bytes).isBetween(60 * 1024, CanonicalDataset.BYTE_LIMIT);
+                }
+                long started = System.nanoTime();
+                var digest = imports.validate(dataset, input).digest();
+                imports.publish(dataset, "synthetic", input, digest, CanonicalDataset.MAPPING, "1");
+                elapsed += System.nanoTime() - started;
+            }
+            try (var session = driver.session()) {
+                var params = java.util.Map.<String, Object>of("id", dataset.toString());
+                long nodes = session.run("MATCH (n {datasetId:$id}) RETURN count(n)", params).single().get(0).asLong();
+                long relationships = session.run("MATCH ()-[r {datasetId:$id}]->() RETURN count(r)", params)
+                        .single().get(0).asLong();
+                assertThat(session.run("MATCH (e:Event {datasetId:$id}) RETURN count(e)", params)
+                        .single().get(0).asLong()).isEqualTo((long) count * versions);
+                System.out.printf("PHASE1B capacity rows=%d versions=%d bytes=%d elapsed_ms=%d nodes=%d relationships=%d%n",
+                        count, versions, bytes, elapsed / 1_000_000, nodes, relationships);
+            }
+            imports.delete(dataset);
+        }
+        var endingDisk = db.execInContainer("du", "-sk", "/data");
+        assertThat(endingDisk.getExitCode()).isZero();
+        var memory = db.execInContainer("cat", "/sys/fs/cgroup/memory.peak");
+        long heapUsed = java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+        System.out.printf("PHASE1B resources disk_before_kib=%s disk_after_kib=%s neo4j_peak_bytes=%s runner_heap_used_bytes=%d%n",
+                startingDisk.getStdout().strip().split("\\s+")[0], endingDisk.getStdout().strip().split("\\s+")[0],
+                memory.getExitCode() == 0 ? memory.getStdout().strip() : "unavailable", heapUsed);
     }
 
     private static void awaitBlockedDatasetLock(Driver driver) throws InterruptedException {
@@ -418,6 +485,7 @@ class DatasetFoundationIntegrationTest {
                         "account_id,event_id,event_type,timestamp\nsentinel-private,e,ACTIVITY,invalid")).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(malformed.statusCode()).isEqualTo(422);
+        assertThat(malformed.headers().firstValue("X-Request-Id")).isPresent();
         assertThat(malformed.body()).contains("INVALID_VALUE").doesNotContain("sentinel-private");
         var oversized = client.send(HttpRequest.newBuilder(validation).header("Authorization", token)
                 .header("Content-Type", "text/csv")
