@@ -7,6 +7,11 @@ plugins {
 group = "com.fraudgraph"
 version = "0.1.0"
 
+// Keep the managed families aligned while applying the Phase 1B image-scan fixes.
+ext["jackson-bom.version"] = "2.21.7"
+ext["netty.version"] = "4.1.137.Final"
+ext["tomcat.version"] = "10.1.59"
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
@@ -33,6 +38,7 @@ tasks.named("test") {
 }
 
 tasks.register("neo4jIntegrationTest", Test) {
+    maxHeapSize = "512m"
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()

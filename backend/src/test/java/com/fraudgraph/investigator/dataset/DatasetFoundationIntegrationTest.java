@@ -11,6 +11,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.neo4j.driver.AuthTokens;
@@ -191,22 +193,145 @@ class DatasetFoundationIntegrationTest {
     }
 
     @Test
-    void serializesPublicationAndRevocationInBothOrders() throws Exception {
+    void holdsReceiptThroughConnectorFlush() throws Exception {
+        verifyReceiptFlush(false);
+    }
+
+    @Test
+    void releasesReceiptAfterConnectorFlushFailure() throws Exception {
+        verifyReceiptFlush(true);
+    }
+
+    private void verifyReceiptFlush(boolean fail) throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var completed = new CountDownLatch(1);
+        var selected = new java.util.concurrent.atomic.AtomicReference<String>();
+        var token = "synthetic-only-integration-token-0123456789";
+        jakarta.servlet.Filter filter = (request, response, chain) -> {
+            var http = (jakarta.servlet.http.HttpServletRequest) request;
+            if (!http.getRequestURI().equals(selected.get()) || !http.getMethod().equals("POST")) {
+                chain.doFilter(request, response);
+                return;
+            }
+            try {
+                chain.doFilter(request, new jakarta.servlet.http.HttpServletResponseWrapper(
+                        (jakarta.servlet.http.HttpServletResponse) response) {
+                    @Override
+                    public void flushBuffer() throws java.io.IOException {
+                        entered.countDown();
+                        awaitLatch(release);
+                        if (fail && selected.getAndSet(null) != null) {
+                            throw new java.io.IOException("Synthetic connector flush failure");
+                        }
+                        super.flushBuffer();
+                    }
+                });
+            } finally {
+                completed.countDown();
+            }
+        };
         try (var db = new Neo4jContainer<>("neo4j:5.26-community").withAdminPassword("import-test-password")) {
             db.start();
             mark(db, "import", IMPORT_ID, "import-test-password");
-            try (var context = start(db, "import", "import-test-password", IMPORT_ID)) {
+            try (var context = app().initializers(application -> application.getBeanFactory().registerSingleton(
+                    "syntheticFlushFilter", new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter)))
+                    .run("--server.port=0", "--spring.profiles.active=import", "--IMPORT_NEO4J_URI=" + db.getBoltUrl(),
+                            "--IMPORT_NEO4J_USERNAME=neo4j", "--IMPORT_NEO4J_PASSWORD=import-test-password",
+                            "--IMPORT_DATASTORE_ID=" + IMPORT_ID, "--FRAUDGRAPH_SYNTHETIC_IMPORT_TOKEN=" + token)) {
+                int port = ((ServletWebServerApplicationContext) context).getWebServer().getPort();
+                var base = URI.create("http://localhost:" + port + "/api/datasets");
+                var client = HttpClient.newHttpClient();
+                var json = new com.fasterxml.jackson.databind.ObjectMapper();
+                var created = client.send(receiptRequest(base, token).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertThat(created.statusCode()).isEqualTo(201);
+                var id = java.util.UUID.fromString(json.readTree(created.body()).get("datasetId").asText());
+                var dataset = URI.create(base + "/" + id);
+                byte[] csv = denseCsv(1, 0);
+                var validation = receiptRequest(URI.create(dataset + "/validation"), token)
+                        .header("Content-Type", "text/csv").POST(HttpRequest.BodyPublishers.ofByteArray(csv)).build();
+                var validated = client.send(validation, HttpResponse.BodyHandlers.ofString());
+                assertThat(validated.statusCode()).isEqualTo(200);
+                var receipt = json.readTree(validated.body());
+                var versions = URI.create(dataset + "/versions");
+                selected.set(versions.getPath());
+                var publish = receiptRequest(versions, token).header("Content-Type", "text/csv")
+                        .header("X-Content-Sha256", receipt.at("/validation/digest").asText())
+                        .header("X-Mapping-Sha256", receipt.get("mappingDigest").asText())
+                        .header("X-Contract-Version", receipt.get("contractVersion").asText())
+                        .header("X-Source-Namespace", "synthetic")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(csv)).build();
+                var deletion = receiptRequest(dataset, token).DELETE().build();
+                var driver = context.getBean(Driver.class);
+                var response = client.sendAsync(publish, HttpResponse.BodyHandlers.ofString());
+                try {
+                    awaitLatch(entered);
+                    assertThat(client.send(deletion, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(429);
+                    try (var session = driver.session()) {
+                        assertThat(session.run("""
+                                MATCH (d:Dataset {datasetId:$id})-[:HAS_VERSION]->(v:DatasetVersion)
+                                RETURN d.lifecycleState, count(v)
+                                """, java.util.Map.of("id", id.toString())).single().values())
+                                .containsExactly(org.neo4j.driver.Values.value("ACTIVE"), org.neo4j.driver.Values.value(1L));
+                    }
+                } finally {
+                    release.countDown();
+                }
+                awaitLatch(completed);
+                if (!fail) {
+                    var published = response.get(10, TimeUnit.SECONDS);
+                    assertThat(published.statusCode()).isEqualTo(200);
+                    assertThat(published.body()).contains("versionId");
+                } else {
+                    assertThat(selected.get()).isNull();
+                    try {
+                        response.get(10, TimeUnit.SECONDS);
+                    } catch (java.util.concurrent.ExecutionException failedResponse) {
+                        assertThat(failedResponse.getCause()).isInstanceOf(java.io.IOException.class);
+                    }
+                }
+                assertThat(client.send(deletion, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+                assertTombstone(driver, id);
+                var revoked = client.send(validation, HttpResponse.BodyHandlers.ofString());
+                assertThat(revoked.statusCode()).isEqualTo(404);
+                assertThat(revoked.body()).contains("DATASET_UNAVAILABLE").doesNotContain("digest", "versionId");
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    private static HttpRequest.Builder receiptRequest(URI uri, String token) {
+        return HttpRequest.newBuilder(uri).timeout(java.time.Duration.ofSeconds(10))
+                .header("Authorization", "Bearer " + token);
+    }
+
+    @Test
+    void serializesPublicationAndRevocationInBothOrders() throws Exception {
+        try (var db = new Neo4jContainer<>("neo4j:5.26-community").withAdminPassword("import-test-password")
+                .withEnv("NEO4J_server_memory_heap_initial__size", "256m")
+                .withEnv("NEO4J_server_memory_heap_max__size", "256m")
+                .withEnv("NEO4J_server_memory_pagecache_size", "128m")
+                .withCreateContainerCmdModifier(command -> command.getHostConfig().withMemory(768L * 1024 * 1024))) {
+            db.start();
+            mark(db, "import", IMPORT_ID, "import-test-password");
+            try (var context = start(db, "import", "import-test-password", IMPORT_ID);
+                 var samples = new CapacitySamples(db)) {
                 actor("race-owner");
                 var imports = context.getBean(DatasetImport.class);
                 var driver = context.getBean(Driver.class);
-                byte[] csv = ("account_id,event_id,event_type,timestamp\n"
-                        + "account,event,ACTIVITY,2026-01-01T12:00:00Z\n")
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                byte[] csv = denseCsv(100, 0);
                 var control = imports.createDataset();
                 var digest = imports.validate(control, csv).digest();
                 var controlVersion = imports.publish(control, "source", csv, digest, CanonicalDataset.MAPPING, "1");
                 for (boolean publishFirst : List.of(true, false)) {
                     var dataset = imports.createDataset();
+                    for (int revision = 1; revision < 10; revision++) {
+                        byte[] previous = denseCsv(100, revision);
+                        imports.publish(dataset, "source", previous, imports.validate(dataset, previous).digest(),
+                                CanonicalDataset.MAPPING, "1");
+                    }
                     var locked = new java.util.concurrent.CountDownLatch(1);
                     var release = new java.util.concurrent.CountDownLatch(1);
                     Runnable holdLock = () -> {
@@ -241,11 +366,14 @@ class DatasetFoundationIntegrationTest {
                                     clearActor();
                                 }
                             });
+                            long waiting = System.nanoTime();
                             try {
                                 awaitBlockedDatasetLock(driver);
                             } finally {
                                 release.countDown();
                             }
+                            System.out.printf("PHASE1B contention publish_first=%s observed_lock_wait_ms=%d%n",
+                                    publishFirst, (System.nanoTime() - waiting) / 1_000_000);
                             first.get(15, java.util.concurrent.TimeUnit.SECONDS);
                             second.get(15, java.util.concurrent.TimeUnit.SECONDS);
                         } finally {
@@ -257,23 +385,90 @@ class DatasetFoundationIntegrationTest {
                             .isInstanceOf(DatasetImport.Unavailable.class);
                 }
 
+                var rollbackStarted = new java.util.concurrent.atomic.AtomicLong();
                 assertThatThrownBy(() -> imports.delete(control, () -> {}, () -> {
+                    rollbackStarted.set(System.nanoTime());
                     throw new IllegalStateException("Simulated cleanup failure");
                 })).hasMessage("Simulated cleanup failure");
+                System.out.printf("PHASE1B cleanup_rollback_ms=%d%n",
+                        (System.nanoTime() - rollbackStarted.get()) / 1_000_000);
                 assertThatThrownBy(() -> imports.validate(control, csv)).isInstanceOf(DatasetImport.Unavailable.class);
                 try (var session = driver.session()) {
-                    assertThat(session.run("""
+                    var remainingEvidence = session.run("""
                             MATCH (d:Dataset {datasetId:$id})-[:HAS_VERSION]->(v:DatasetVersion)
                                 -[:CONTAINS_EVENT]->(:Event)<-[:INITIATED]-(:Account)
-                            RETURN d.lifecycleState, v.versionId
-                            """, java.util.Map.of("id", control.toString())).single().values()
-                            .stream().map(org.neo4j.driver.Value::asString).toList())
-                            .containsExactly("DELETING", controlVersion.toString());
+                            RETURN d.lifecycleState, v.versionId, count(*) AS evidencePaths
+                            """, java.util.Map.of("id", control.toString())).single().values();
+                    assertThat(remainingEvidence).containsExactly(org.neo4j.driver.Values.value("DELETING"),
+                            org.neo4j.driver.Values.value(controlVersion.toString()), org.neo4j.driver.Values.value(100L));
                 }
+                long cleanupStarted = System.nanoTime();
                 imports.delete(control);
+                System.out.printf("PHASE1B cleanup_retry_ms=%d%n", (System.nanoTime() - cleanupStarted) / 1_000_000);
                 assertTombstone(driver, control);
                 measureSyntheticCapacity(imports, driver, db);
+                verifyRootQuota(imports, driver);
             }
+        }
+    }
+
+    private static final class CapacitySamples implements AutoCloseable {
+        private final Neo4jContainer<?> db;
+        private final java.util.concurrent.ScheduledExecutorService sampler =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        private final java.util.concurrent.ScheduledFuture<?> periodic;
+        private long apiRssKiB;
+        private long neo4jRssKiB;
+        private long diskKiB;
+        private int count;
+
+        CapacitySamples(Neo4jContainer<?> db) throws Exception {
+            this.db = db;
+            try {
+                sample();
+            } catch (Exception failure) {
+                sampler.close();
+                throw failure;
+            }
+            periodic = sampler.scheduleWithFixedDelay(() -> {
+                try {
+                    sample();
+                } catch (Exception failure) {
+                    throw new IllegalStateException("Synthetic capacity sampling failed", failure);
+                }
+            }, 500, 500, TimeUnit.MILLISECONDS);
+        }
+
+        private void sample() throws Exception {
+            var apiStatus = java.nio.file.Path.of("/proc/self/status");
+            if (java.nio.file.Files.isReadable(apiStatus)) {
+                apiRssKiB = Math.max(apiRssKiB, java.nio.file.Files.readAllLines(apiStatus).stream()
+                        .filter(line -> line.startsWith("VmRSS:"))
+                        .mapToLong(line -> Long.parseLong(line.split("\\s+")[1])).findFirst().orElseThrow());
+            }
+            var resources = db.execInContainer("sh", "-ec",
+                    "for p in /proc/[0-9]*/comm; do if [ \"$(cat \"$p\" 2>/dev/null)\" = java ]; then "
+                    + "awk '/^VmRSS:/ {print $2}' \"${p%/comm}/status\"; fi; done; du -sk /data | cut -f1");
+            assertThat(resources.getExitCode()).isZero();
+            var lines = resources.getStdout().strip().lines().mapToLong(Long::parseLong).toArray();
+            assertThat(lines.length).isGreaterThanOrEqualTo(2);
+            for (int index = 0; index < lines.length - 1; index++) {
+                neo4jRssKiB = Math.max(neo4jRssKiB, lines[index]);
+            }
+            diskKiB = Math.max(diskKiB, lines[lines.length - 1]);
+            count++;
+        }
+
+        @Override
+        public void close() throws Exception {
+            sampler.shutdown();
+            assertThat(sampler.awaitTermination(15, TimeUnit.SECONDS)).isTrue();
+            if (!periodic.isCancelled()) {
+                periodic.get(1, TimeUnit.SECONDS);
+            }
+            sample();
+            System.out.printf("PHASE1B sampled interval_ms=500 samples=%d api_rss_kib=%d neo4j_rss_kib=%d disk_kib=%d api_max_heap_bytes=%d%n",
+                    count, apiRssKiB, neo4jRssKiB, diskKiB, Runtime.getRuntime().maxMemory());
         }
     }
 
@@ -287,16 +482,7 @@ class DatasetFoundationIntegrationTest {
             long elapsed = 0;
             int bytes = 0;
             for (int revision = 0; revision < versions; revision++) {
-                var csv = new StringBuilder("account_id,event_id,event_type,timestamp,campaign_id,device_id,ip_token,beneficiary_id,reward_amount,payout_amount,currency,status,fraud_flag\n");
-                for (int i = 0; i < count; i++) {
-                    csv.append("account-").append(i % 10).append(",event-").append(i)
-                            .append(",REWARD,2026-01-01T00:00:00Z,campaign,device-").append(i < 90 ? 0 : i)
-                            .append(count == 100 ? "d".repeat(180) : "")
-                            .append(",shared-network").append(count == 100 ? "n".repeat(170) : "")
-                            .append(",beneficiary-").append(revision).append(count == 100 ? "b".repeat(160) : "")
-                            .append(",1.00,2.00,EUR,COMPLETED,false\n");
-                }
-                byte[] input = csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                byte[] input = denseCsv(count, revision);
                 bytes = input.length;
                 if (count == 100) {
                     assertThat(bytes).isBetween(60 * 1024, CanonicalDataset.BYTE_LIMIT);
@@ -325,6 +511,59 @@ class DatasetFoundationIntegrationTest {
         System.out.printf("PHASE1B resources disk_before_kib=%s disk_after_kib=%s neo4j_peak_bytes=%s runner_heap_used_bytes=%d%n",
                 startingDisk.getStdout().strip().split("\\s+")[0], endingDisk.getStdout().strip().split("\\s+")[0],
                 memory.getExitCode() == 0 ? memory.getStdout().strip() : "unavailable", heapUsed);
+    }
+
+    private static byte[] denseCsv(int count, int revision) {
+        var csv = new StringBuilder("account_id,event_id,event_type,timestamp,campaign_id,device_id,ip_token,beneficiary_id,reward_amount,payout_amount,currency,status,fraud_flag\n");
+        for (int i = 0; i < count; i++) {
+            csv.append("account-").append(i % 10).append(",event-").append(i)
+                    .append(",REWARD,2026-01-01T00:00:00Z,campaign,device-").append(i < 90 ? 0 : i)
+                    .append(count == 100 ? "d".repeat(180) : "")
+                    .append(",shared-network").append(count == 100 ? "n".repeat(170) : "")
+                    .append(",beneficiary-").append(revision).append(count == 100 ? "b".repeat(160) : "")
+                    .append(",1.00,2.00,EUR,COMPLETED,false\n");
+        }
+        return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private void verifyRootQuota(DatasetImport imports, Driver driver) throws Exception {
+        try (var session = driver.session()) {
+            long roots = session.run("MATCH (d:Dataset) RETURN count(d)").single().get(0).asLong();
+            session.run("""
+                    UNWIND range(1, $missing) AS fixture
+                    CREATE (:Dataset {datasetId:randomUUID(), ownerActorKey:'test-issuer:race-owner',
+                                      lifecycleState:'ACTIVE', createdAt:datetime()})
+                    """, java.util.Map.of("missing", 99 - roots)).consume();
+        }
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<java.util.Optional<java.util.UUID>> create = () -> {
+                actor("race-owner");
+                try {
+                    start.await(5, TimeUnit.SECONDS);
+                    return java.util.Optional.of(imports.createDataset());
+                } catch (IllegalArgumentException full) {
+                    assertThat(full).hasMessage("Synthetic datastore quota reached");
+                    return java.util.Optional.empty();
+                } finally {
+                    clearActor();
+                }
+            };
+            var first = workers.submit(create);
+            var second = workers.submit(create);
+            var winners = java.util.stream.Stream.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS))
+                    .flatMap(java.util.Optional::stream).toList();
+            assertThat(winners).hasSize(1);
+            try (var session = driver.session()) {
+                assertThat(session.run("MATCH (d:Dataset) RETURN count(d)").single().get(0).asLong()).isEqualTo(100);
+            }
+            imports.delete(winners.getFirst());
+            assertTombstone(driver, winners.getFirst());
+        }
+        assertThatThrownBy(imports::createDataset).hasMessage("Synthetic datastore quota reached");
+        try (var session = driver.session()) {
+            assertThat(session.run("MATCH (d:Dataset) RETURN count(d)").single().get(0).asLong()).isEqualTo(100);
+        }
     }
 
     private static void awaitBlockedDatasetLock(Driver driver) throws InterruptedException {

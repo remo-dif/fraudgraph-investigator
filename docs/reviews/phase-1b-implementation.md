@@ -59,3 +59,28 @@ The final working-tree run of `gradle :backend:test :backend:neo4jIntegrationTes
 Both development images built with `docker compose -p phase1b-verification build backend frontend`. The temporary demo backend passed `python scripts/demo-smoke.py http://127.0.0.1:18080` with eight nodes and two hyperedges. Trivy 0.71.1 scanned each image with `image --image-src docker --scanners vuln --severity HIGH,CRITICAL`. The first backend attempt timed out downloading the Java database at 180s. A 420s retry completed and reported 15 Java findings (7 High and 8 Critical), including Jackson and Netty findings. Frontend scanning also reported findings in that severity filter, including the bundled Go-based tooling. The scan exit code is informational. Findings require triage before a merge-readiness decision.
 
 Remaining acceptance evidence includes hosted checks on the final SHA (no open Phase 1B PR was found), independent review of the raw-CSV decision and receipt behavior, security finding triage, and aggregate peak memory under load. The caps stay provisional. Phase 1C and customer-data intake remain closed.
+
+## Verifica finale Phase 1B
+
+Checkout iniziale pulito sul branch `feature/phase-1b-dataset-import`, HEAD `a6cb36ebe905c779109c708fc4ba493c77f66bad`. Rispetto al follow-up su `c7b9933` erano già presenti il report storico e `ImportReceiptBoundaryTest.java`. Entrambi sono stati preservati. Le modifiche di questa verifica restano locali e non committate.
+
+### Ricevuta HTTP, revoca e capacità sintetica
+
+- Due nuovi casi nominati usano Tomcat embedded su porta casuale, il profilo import con Spring Security reale, Neo4j Community e un filtro registrato soltanto nel test. Il filtro trattiene il flush della pubblicazione selezionata. Durante lo stallo il test richiede DELETE 429 e verifica lo stato ACTIVE con una versione pubblicata. Dopo il rilascio richiede DELETE 204, tombstone senza grafo e una validazione 404 senza ricevuta. Il secondo caso inietta IOException e attende l'uscita dal filtro prima di verificare recupero e cleanup. Il verificatore XML richiede entrambi i nomi. Il confine verificato termina al connector locale su un singolo processo.
+- La prova Neo4j riusa il fixture denso da 100 righe e circa 63,5 kB per versione. Nei due ordini di contesa il dataset ha nove versioni iniziali e la pubblicazione concorrente tenta la decima. Il test osserva il lock bloccato, verifica tombstone e assenza di residui, poi verifica il grafo di controllo dopo un rollback iniettato e misura il cleanup ripetuto. La prova quota parte da 99 root e verifica un solo successo fra due creazioni concorrenti, 100 root e rifiuto anche dopo la creazione di una tombstone.
+- Ambiente locale Docker Desktop 29.8.1, Linux, 20 CPU e 16.572.067.840 byte per il motore. Gradle 8.14.3/JDK 21, immagine `sha256:21bd311ed01360c189b8870c6b6e988199ff10f72d445d02fb39d3cff9da91d7`. Il worker di test con API embedded usa heap massimo 512 MiB dentro un runner condiviso da 2 GiB. Neo4j Community 5.26, immagine `sha256:c5fd91e41d44858ea678813fd53f8e60602e771a7656c502385247ffbcb0aec0`, limite 768 MiB, heap 256 MiB e page cache 128 MiB. Il sampler osserva RSS dei processi e spazio allocato in `/data` prima, durante e dopo la prova, con 500 ms fra la fine di un campione e l'inizio del successivo. RSS e campioni periodici non equivalgono al picco aggregato cgroup.
+
+### Scansioni e decisioni
+
+Build baseline da `git archive` di `a6cb36ebe905c779109c708fc4ba493c77f66bad`, con label OCI di revisione. Identificatori delle immagini locali:
+
+- Backend `sha256:71b83628c895c0659f2ec64997ba4ecb86c389ccd678ee6db92372ef203e1e48`.
+- Frontend `sha256:92d222011390027e3d00636e8d3ed8e847c3b5e672c4d61cffa9d65d5ed97ba1`.
+
+Trivy 0.71.1, `image --image-src docker --scanners vuln --severity HIGH,CRITICAL --timeout 420s --no-progress --format json`, senza esclusione dei finding senza fix. Entrambe le scansioni baseline sono terminate con successo. Backend 8 Critical e 7 High. Frontend 5 Critical e 44 High. Report `backend.json`, `frontend.json` e inventario per advisory `disposizioni.csv` in `build/phase-1b-verification/a6cb36ebe905/` (artefatti locali ignorati da Git). Il CSV registra componente, versione, fix riportato, applicabilità preliminare e decisione. Un match scanner non dimostra raggiungibilità.
+
+Aggiornamenti mirati del working tree: Jackson BOM 2.21.7, Netty 4.1.137.Final e Tomcat 10.1.59. Nessun upgrade Spring 7 o cambio di major della toolchain frontend è stato assunto compatibile. I finding Spring MVC e frontend richiedono ancora verifica di applicabilità e una correzione oppure un'eccezione esplicita. Nessuna eccezione è stata approvata. [Jackson 2.21.7](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.21.7) · [Apache Tomcat 10 security](https://tomcat.apache.org/security-10.html)
+
+GitHub non ha restituito check run per `a6cb36e`. Il candidato locale non ha uno SHA proprio. Scansioni exact-SHA e CI hosted del candidato finale restano da eseguire dopo che sarà committato con autorizzazione. Nessun dato cliente, commit, push, merge, deploy o modifica alle regole GitHub.
+
+**NO-GO** finché mancano verifiche obbligatorie e disposizioni approvate per i finding residui. Le misure sono specifiche del fixture sintetico e non stabiliscono capacità di produzione.

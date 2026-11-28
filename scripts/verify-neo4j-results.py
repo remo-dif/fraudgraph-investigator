@@ -13,6 +13,8 @@ required = {
     "rejectsAmbiguousProfilesAndMissingImportSettings",
     "serializesPublicationAndRevocationInBothOrders",
     "verifiesSyntheticPublicationAndHttpAdmission",
+    "holdsReceiptThroughConnectorFlush",
+    "releasesReceiptAfterConnectorFlushFailure",
 }
 cases = suite.findall("testcase")
 if (
