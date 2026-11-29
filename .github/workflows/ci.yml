@@ -115,6 +115,11 @@ jobs:
       - name: Smoke test API endpoints
         run: python3 scripts/demo-smoke.py
 
+      - name: Smoke test static frontend and API proxy
+        run: |
+          curl --retry 5 --retry-connrefused -fsS http://localhost:5173/hypergraph | grep -q 'id="root"'
+          curl -fsS http://localhost:5173/api/dashboard/summary | jq -e '.openAlerts > 0'
+
       - name: Show logs on failure
         if: failure()
         run: docker compose logs

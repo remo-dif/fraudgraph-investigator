@@ -1,5 +1,11 @@
 # Phase 1B Implementation Record
 
+### Frontend runtime remediation
+
+The Compose frontend now builds assets with `npm ci` and Vite in a separate stage and serves them with Nginx. Node, npm and esbuild are absent from the final image. Nginx preserves SPA deep links, proxies the demo API and retains the backend multipart request limit. The existing Compose check now asserts the static shell and seeded data through that proxy.
+
+On the local working tree, the Nginx config passed validation, the deep link resolved, missing static assets returned 404, and the Compose proxy returned five open alerts. The first static image scan found six High Alpine libxml2 advisories. Upgrading from `2.13.9-r3` to `2.13.9-r5` and rescanning the image archive reported zero High/Critical findings with Trivy 0.71.1. This is local image evidence, not an exact-SHA scan of the final commit. Spring MVC dispositions, aggregate capacity evidence and final hosted checks remain open.
+
 Branch `feature/phase-1b-dataset-import`, based on PR #27 merge `0fa8fc4eec990df9190eac063255d999bf1712ee`. Phase 1B remains in progress. No customer data may be used.
 
 ## Increment
@@ -84,3 +90,39 @@ Aggiornamenti mirati del working tree: Jackson BOM 2.21.7, Netty 4.1.137.Final e
 GitHub non ha restituito check run per `a6cb36e`. Il candidato locale non ha uno SHA proprio. Scansioni exact-SHA e CI hosted del candidato finale restano da eseguire dopo che sarà committato con autorizzazione. Nessun dato cliente, commit, push, merge, deploy o modifica alle regole GitHub.
 
 **NO-GO** finché mancano verifiche obbligatorie e disposizioni approvate per i finding residui. Le misure sono specifiche del fixture sintetico e non stabiliscono capacità di produzione.
+
+### Ripresa della verifica — 29 novembre 2026
+
+Il checkout era pulito su `9a6e4d168af063ed456aa29fccf9be04f138b8e3`. Questo commit include i due casi HTTP, il fixture di contesa e quota, gli override delle dipendenze e l'estensione del gate XML. La sezione precedente resta il registro della baseline `a6cb36e`.
+
+GitHub ha restituito **success** per Backend test, Frontend test and build, Neo4j Community integration, Docker Compose build and smoke test e Trivy filesystem scan su `9a6e4d1`. Il check filesystem di Trivy è informativo e distinto dalle scansioni delle immagini. [CI](https://github.com/remo-dif/fraudgraph-investigator/actions/runs/46193333468) · [Security](https://github.com/remo-dif/fraudgraph-investigator/actions/runs/46193333556)
+
+Le immagini exact-SHA sono state ricostruite da `git archive 9a6e4d168af063ed456aa29fccf9be04f138b8e3` con label OCI `org.opencontainers.image.revision`. Identificatori locali: backend `sha256:1f1b9d980ff4c8d81b965e76e5bb3ba664c6723140744c55145f19e98a252533`, frontend `sha256:83044e2d871eee0d1b7458b0d36bf211efe44427537297a2a1681f8b708afea9`. I riferimenti di build riguardano il commit pulito prima di questo aggiornamento del registro.
+
+`docker compose config --quiet` e `docker compose -f docker-compose.import.yml config --quiet` sono passati con configurazione sintetica. Lo smoke locale ha usato un nuovo progetto Compose con marker demo e il backend ricostruito. `python scripts/demo-smoke.py http://127.0.0.1:18080` ha verificato **8 nodi e 2 iperarchi**. `docker compose -p <progetto> down` ha fermato lo stack senza rimuovere volumi.
+
+Verifica locale su `9a6e4d1`: `gradle :backend:clean :backend:test :backend:neo4jIntegrationTest --no-daemon --no-build-cache --rerun-tasks`, exit 0 in 3m 07s. **15 test veloci e 6 integrazioni Neo4j**, senza failure o skip. `python3 scripts/verify-neo4j-results.py` ha confermato tutti e sei i casi. Entrambi i test HTTP di flush, i due ordini di contesa, il rollback e la quota con tombstone sono passati. Log ed XML in `build/phase-1b-verification/9a6e4d168af0/`.
+
+| Misura sintetica osservata | Valore |
+| --- | ---: |
+| Dieci versioni, ciascuna da 100 record e 63.542 byte | 1.575 ms complessivi |
+| Lock bloccato osservato, pubblicazione prima / revoca prima | 72 / 45 ms fino all'osservazione e rilascio |
+| Rollback dopo errore iniettato / cleanup al retry | 4 / 85 ms |
+| Picco campionato RSS worker API / processo Neo4j | 341.608 / 666.184 KiB |
+| Picco campionato allocazione `/data` | 532.140 KiB |
+
+22 campioni, con attesa di 500 ms tra campioni. RSS Neo4j è rimasto di circa 117 MiB sotto il limite container di 768 MiB durante i campioni. RSS del worker API di circa 334 MiB è una parte del runner condiviso da 2 GiB e non va confrontato con il tetto dell'heap da 512 MiB. Il picco cgroup Neo4j non era disponibile. Mancano i picchi aggregati dei container, il margine reale del runner API e un budget misurato per lo spazio disco. Il test verifica la quota di 100 root/tombstone e la correttezza della contesa sul fixture denso. I limiti di risorse restano provvisori.
+
+Per Spring MVC 6.2.19, la review del sorgente non ha trovato l'uso di `XsltView` o rendering di frammenti tramite SSE. Sono i prerequisiti delle due segnalazioni CVE-2026-47884 e CVE-2026-47890. Il fornitore indica un fix OSS in 7.0.9 e un fix Enterprise nella serie 6.2.20. La valutazione di non applicabilità vale per il profilo e il sorgente esaminati ed è una proposta, in attesa di approvazione. [CVE-2026-47884](https://spring.io/security/cve-2026-47884/) · [CVE-2026-47890](https://spring.io/security/cve-2026-47890/)
+
+Trivy 0.71.1 ha completato entrambe le scansioni exact-SHA con `image --image-src docker --scanners vuln --severity HIGH,CRITICAL --timeout 420s --no-progress --format json`. Risultato: **2 Critical backend**, entrambi Spring MVC, e **49 frontend** (5 Critical e 44 High). I 13 match precedenti di Jackson, Netty e Tomcat non compaiono più. Il frontend conserva i match della toolchain Vite/esbuild, npm e dipendenze di test incluse nell'immagine dev. L'applicabilità specifica dei finding frontend resta in valutazione. I JSON `backend.json` e `frontend.json` e il CSV `disposizioni.csv` sono conservati in `build/phase-1b-verification/9a6e4d168af0/`. Il CSV documenta versione, fix segnalato, valutazione e decisione aperta per ogni match. Nessuna eccezione è approvata.
+
+| Blocco | Stato finale |
+| --- | --- |
+| Ricevuta HTTP e revoca | Chiuso per il connector locale e un singolo processo. Due casi obbligatori passati localmente e gate Neo4j hosted passato. |
+| Capacità e cleanup | Correttezza della contesa, rollback e quota verificata sul fixture sintetico. Blocco del budget ancora aperto per picchi aggregati e margine effettivo. |
+| Scansioni e disposizioni | Exact-SHA e CI hosted verificati su `9a6e4d1`. Restano da approvare le disposizioni Spring MVC e da chiudere il triage frontend. |
+
+`git diff --check` senza errori di whitespace. Questa ripresa modifica soltanto il registro e conserva i report storici. Nessun commit, push, merge, deploy o cambio di regole. La modifica documentale locale resta fuori dal commit valutato. Se inclusa in un nuovo commit candidato, ripetere la verifica exact-SHA e i check hosted per quel nuovo SHA.
+
+**NO-GO.** Restano aperti il budget di capacità e le disposizioni di sicurezza. La Fase 1C non è stata avviata.
