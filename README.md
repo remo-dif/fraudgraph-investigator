@@ -2,6 +2,8 @@
 
 FraudGraph Investigator is a production-style portfolio project for graph-based fraud investigation. It combines a React + TypeScript analyst workspace, a Spring Boot REST API, and Neo4j graph modeling to investigate suspicious financial relationships.
 
+The backend uses Java 21 and Spring Boot 4. See the [migration report](docs/reviews/spring-boot-4-migration.md) for runtime compatibility and verification results.
+
 The app is intentionally not mock-only: the backend seeds Neo4j with customers, accounts, cards, devices, IP addresses, merchants, transactions, alerts, and cases on first startup, then serves real graph queries to the UI.
 
 ## Architecture
