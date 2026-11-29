@@ -20,7 +20,9 @@ class ImportPersistenceConfiguration {
                 || password.equals("fraudgraph-local-password")) {
             throw new IllegalStateException("Dedicated Neo4j import configuration is required");
         }
-        return GraphDatabase.driver(uri, AuthTokens.basic(username, password));
+        return GraphDatabase.driver(uri, AuthTokens.basic(username, password),
+                org.neo4j.driver.Config.builder()
+                        .withMaxTransactionRetryTime(2, java.util.concurrent.TimeUnit.SECONDS).build());
     }
 
     @Bean

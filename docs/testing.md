@@ -2,6 +2,8 @@
 
 ## Required imported-data gate
 
+The mandatory XML verifier requires the two Phase 1A cases plus `serializesPublicationAndRevocationInBothOrders` and `verifiesSyntheticPublicationAndHttpAdmission`. Test coverage and remaining gaps are recorded in the [Phase 1B implementation report](reviews/phase-1b-implementation.md).
+
 The `Neo4j Community integration` CI job runs the actual repository and two Community instances through Testcontainers. It executes before the demo smoke. The active `Protect main` ruleset requires both checks, frontend and backend checks, and the Trivy job. See [governance verification](reviews/phase-1a-governance-verification.md). Reproduce locally with Java 21, Gradle 8.14.3 and an accessible Docker daemon:
 
 ```bash
@@ -11,14 +13,14 @@ docker compose config --quiet
 docker compose -p fraudgraph-import -f docker-compose.import.yml config --quiet
 ```
 
-The import Compose validation requires a dedicated `IMPORT_NEO4J_PASSWORD`. Missing Docker, zero tests, skipped tests and failures fail CI. The real multipart and end-to-end ingestion journeys below remain planned.
+The import Compose validation requires a dedicated `IMPORT_NEO4J_PASSWORD`. Missing Docker, zero tests, skipped tests and failures fail CI. The Phase 1B import contract is raw CSV. Multipart remains confined to the demo preview.
 
 CI clears previous reports, forces Testcontainers execution, checks the mandatory class and cases via `python3 scripts/verify-neo4j-results.py`, and publishes XML and HTML reports. Provision the demo marker using the README bootstrap before running `python3 scripts/demo-smoke.py`. The smoke probes readiness after startup runners finish and asserts seeded dashboard and payment evidence. Trivy execution is required, but its configured `--exit-code 0` makes vulnerability findings informational.
 
 | Phase | Mandatory behavior |
 | --- | --- |
 | 1A | Clean schema initialization and rerun, composite uniqueness, application missing-key rejection, scoped reads/writes, overlapping dataset IDs, mismatched relationship rejection, server-derived actor policy and anonymous/wrong-owner denial, transaction rollback. |
-| 1B | Concurrent identical imports, corrected version preservation, aborted import and retry, publication/delete races, revoked access and repeatable deletion. Embedded HTTP server tests verify real multipart limits, excess part count, malformed input, unauthorized admission, concurrent budgets and temporary file cleanup. |
+| 1B | Concurrent identical imports, corrected version preservation, aborted import and retry, publication/delete races, revoked access and repeatable deletion. Embedded HTTP checks raw CSV size, unsupported multipart, malformed input, unauthorized admission, concurrent admission and a stalled upload during revocation. |
 | 1C | Row/field/timestamp provenance, benign device and NAT fixtures, injected cross-scope edge exclusion, index seek plan, bounded hub, deadline/truncation and redacted output. E2E selects the synthetic fixture, validates and imports it, searches a device, asserts dated related evidence, downloads JSON, deletes and verifies search and export are revoked. |
 
 The existing sections below describe the demo test baseline and demo journey.

@@ -29,7 +29,15 @@ class DatasetFoundation {
                     new Constraint("dataset_id", "Dataset", java.util.List.of("datasetId")),
                     new Constraint("dataset_version_id", "DatasetVersion", java.util.List.of("datasetId", "versionId")),
                     new Constraint("imported_event_id", "Event",
-                            java.util.List.of("datasetId", "versionId", "namespaceKey", "externalEventId")));
+                            java.util.List.of("datasetId", "versionId", "namespaceKey", "externalEventId")),
+                    new Constraint("source_namespace_id", "SourceNamespace", java.util.List.of("datasetId", "namespaceKey")),
+                    new Constraint("imported_account_id", "Account", java.util.List.of("datasetId", "namespaceKey", "externalId")),
+                    new Constraint("imported_identifier_id", "Identifier",
+                            java.util.List.of("datasetId", "namespaceKey", "kind", "normalizedValue")),
+                    new Constraint("source_observation_id", "SourceObservation",
+                            java.util.List.of("datasetId", "versionId", "namespaceKey", "recordNumber", "field")),
+                    new Constraint("import_attempt_id", "ImportAttempt",
+                            java.util.List.of("datasetId", "namespaceKey", "contentDigest", "mappingDigest", "contractVersion")));
             for (var key : expected) {
                 verifyConstraint(session, key, false);
             }
@@ -79,12 +87,16 @@ class DatasetFoundation {
     private record Constraint(String name, String label, java.util.List<String> properties) {}
 
     static Scope scope(String datasetId, String versionId) {
+        return new Scope(actorKey(), required(datasetId), required(versionId));
+    }
+
+    static String actorKey() {
         var actor = SecurityContextHolder.getContext().getAuthentication();
         if (actor == null || !actor.isAuthenticated() || actor.getAuthorities().stream()
                 .noneMatch(authority -> authority.getAuthority().equals("DATASET_INTERNAL"))) {
             throw new AccessDeniedException("Dataset unavailable");
         }
-        return new Scope(required(actor.getName()), required(datasetId), required(versionId));
+        return required(actor.getName());
     }
 
     void create(Scope scope, String contractVersion, String contentDigest, String mappingDigest, Event event) {

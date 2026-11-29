@@ -6,7 +6,7 @@ The first milestone is one synthetic dataset, predefined CSV validation, isolate
 | --- | --- | --- |
 | 0.3 | Reconcile independent review and freeze the first workflow. | Approve the decisions and Phase 1A scope. |
 | 1A | Dataset boundary and persistence foundation implemented for review. | Separate profiles and mandatory real Community integration tests cover ownership, keys and scoped storage. |
-| 1B | Fixed-template validation and atomic publication, retries, revocation and cleanup. | Concurrent idempotency, rollback and deletion tests. Real HTTP limits and measured synthetic import cap. |
+| 1B | Fixed-template validation and atomic publication, retries, revocation and cleanup. Branch: `feature/phase-1b-dataset-import`. | Concurrent idempotency, rollback and deletion tests. Real HTTP limits and measured synthetic import cap. See the [implementation record](reviews/phase-1b-implementation.md). |
 | 1C | Typed device lookup, bounded evidence, analyst UI and minimal JSON. | Query plans under skew and synthetic import-to-delete E2E. Demo smoke stays green. |
 | Pilot gate | Private deployment, verified secrets and actor provider, recovery and analyst evaluation. | Actual resource and restore results, secure ingress and independent access checks before customer data. |
 
