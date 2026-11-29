@@ -57,6 +57,8 @@ class DatasetFoundationIntegrationTest {
                  var importApp = app().run("--server.port=0", "--spring.profiles.active=import",
                     "--IMPORT_NEO4J_URI=" + imported.getBoltUrl(), "--IMPORT_NEO4J_USERNAME=neo4j",
                     "--IMPORT_NEO4J_PASSWORD=import-test-password", "--IMPORT_DATASTORE_ID=" + IMPORT_ID)) {
+                assertServletRenderingBoundary(demoApp);
+                assertServletRenderingBoundary(importApp);
                 assertThat(demoApp.getBeansOfType(DataSeeder.class)).hasSize(1);
                 assertThat(importApp.getBeansOfType(DataSeeder.class)).isEmpty();
                 assertThat(importApp.containsBean("dashboardController")).isFalse();
@@ -172,6 +174,22 @@ class DatasetFoundationIntegrationTest {
                         .single().get(0).asList(org.neo4j.driver.Value::asString)).containsExactly("WrongLabel");
             }
         }
+    }
+
+    private static void assertServletRenderingBoundary(org.springframework.context.ApplicationContext context) {
+        var mvc = (org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping)
+                context.getBean("requestMappingHandlerMapping");
+        assertThat(mvc.getHandlerMethods()).isNotEmpty().allSatisfy((mapping, handler) -> {
+            assertThat(mapping.getPatternValues()).noneMatch(path -> path.contains("**") || path.contains("{*"));
+            assertThat(mapping.getProducesCondition().getProducibleMediaTypes())
+                    .noneMatch(org.springframework.http.MediaType.TEXT_EVENT_STREAM::equals);
+            assertThat(handler.getMethod().getGenericReturnType().getTypeName())
+                    .doesNotContain("SseEmitter", "ResponseBodyEmitter", "FragmentsRendering", "ServerSentEvent");
+        });
+        assertThat(context.getBeansOfType(org.springframework.web.servlet.view.xslt.XsltViewResolver.class)).isEmpty();
+        assertThat(context.getBeansOfType(org.springframework.web.servlet.view.xslt.XsltView.class)).isEmpty();
+        assertThat(org.springframework.util.ClassUtils.isPresent(
+                "org.springframework.web.reactive.DispatcherHandler", context.getClassLoader())).isFalse();
     }
 
     @Test
