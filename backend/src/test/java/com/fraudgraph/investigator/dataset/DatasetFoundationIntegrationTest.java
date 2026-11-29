@@ -19,7 +19,7 @@ import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.Driver;
 import org.neo4j.driver.GraphDatabase;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -260,7 +260,7 @@ class DatasetFoundationIntegrationTest {
                 int port = ((ServletWebServerApplicationContext) context).getWebServer().getPort();
                 var base = URI.create("http://localhost:" + port + "/api/datasets");
                 var client = HttpClient.newHttpClient();
-                var json = new com.fasterxml.jackson.databind.ObjectMapper();
+                var json = tools.jackson.databind.json.JsonMapper.builder().build();
                 var created = client.send(receiptRequest(base, token).POST(HttpRequest.BodyPublishers.noBody()).build(),
                         HttpResponse.BodyHandlers.ofString());
                 assertThat(created.statusCode()).isEqualTo(201);
@@ -726,7 +726,7 @@ class DatasetFoundationIntegrationTest {
                 .header("X-Actor", "ignored-client-actor").POST(HttpRequest.BodyPublishers.noBody()).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(created.statusCode()).isEqualTo(201);
-        String httpId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(created.body()).get("datasetId").asText();
+        String httpId = tools.jackson.databind.json.JsonMapper.builder().build().readTree(created.body()).get("datasetId").asText();
         try (var session = driver.session()) {
             assertThat(session.run("MATCH (d:Dataset {datasetId:$id}) RETURN d.ownerActorKey",
                     java.util.Map.of("id", httpId)).single().get(0).asString()).isEqualTo("synthetic-dev:operator");
@@ -749,7 +749,7 @@ class DatasetFoundationIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(new byte[CanonicalDataset.BYTE_LIMIT + 1])).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(oversized.statusCode()).isEqualTo(413);
-        var body = new com.fasterxml.jackson.databind.ObjectMapper().readTree(valid.body());
+        var body = tools.jackson.databind.json.JsonMapper.builder().build().readTree(valid.body());
         var published = client.send(HttpRequest.newBuilder(URI.create(base + "/" + httpId + "/versions"))
                 .header("Authorization", token).header("Content-Type", "text/csv")
                 .header("X-Source-Namespace", "synthetic")
