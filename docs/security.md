@@ -1,6 +1,10 @@
 # Security Notes
 
-FraudGraph Investigator is currently configured for local development. Before production use, the project needs a formal security baseline.
+FraudGraph is synthetic-only and for trusted local development. Demo API operations do not enforce analyst authentication; synthetic CSV preview is a separate bearer-protected demo route. Do not expose the demo, Swagger or Neo4j ports to an untrusted network.
+
+The opt-in import API uses a separate database and credentials. Its base Compose configuration exposes only a loopback API port, not a database port. It denies requests without a configured synthetic token, derives the actor server-side, checks dataset ownership and bounds upload admission. This is not production identity, tenancy, audit or a guarantee against privileged database access.
+
+PR #29 merged the dependency remediation. The historical [MVC dispositions](reviews/phase-1b-spring-mvc-disposition.md) remain historical; proposal, fixed dependency version and maintainer closure are separate facts. No formal per-CVE closure was located in the reviewed records.
 
 ## Required Controls
 

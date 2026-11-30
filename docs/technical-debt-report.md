@@ -1,4 +1,17 @@
-# Technical Debt Report
+# Technical Debt Register
+
+## Current Portfolio Priorities
+
+| Finding | Evidence and impact | Suggested follow-up |
+| --- | --- | --- |
+| Automated browser coverage | The public smoke checks the queue, investigation timelines and hypergraph evidence, but does not run the complete browser walkthrough. | Keep the manual portfolio check; consider a small browser regression test on a separate authorized branch. |
+| Dependency tooling and publication (maintenance) | npm install audit reported findings across the full dependency tree. No repository-wide license was found. | Triage toolchain findings separately and obtain an explicit publication and licensing decision. |
+
+## Historical Demo-Era Observations
+
+[PR #30](https://github.com/remo-dif/fraudgraph-investigator/pull/30) resolved the seeded alert queue failure, demo parser and unexpected-error disclosure, and same-origin case mutations on the alternate frontend port. The [portfolio verification report](reviews/portfolio-consolidation.md) distinguishes the original failures from the post-merge retest.
+
+The sections below preserve the original demo-era observations. They are not all current; in particular mandatory Neo4j integration tests now cover import persistence and lifecycle behavior.
 
 ## Critical Debt
 

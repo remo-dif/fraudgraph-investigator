@@ -1,15 +1,14 @@
-# MVP Status
+# Project Status
 
-Phase 1A adds the separate import profile and Compose stack, named Community constraints and internal owner-scoped dataset/version/event writes and reads. The demo remains the default profile. The synthetic preview remains demo-only and has no database write path. See [testing](testing.md) for the mandatory database gate.
+FraudGraph is maintained as a synthetic engineering portfolio. The status below reflects `main` at `589a09d405e8e7ae327331d44f3b4925f2a4da41`.
 
-Phase 1B still owns CSV publication, request budgets, deletion and revocation. Customer data remains blocked. Production identity provider, runtime credential privileges, capacity budgets, retention and recovery remain open.
-
-Phase 1A merged in PR #27 at `0fa8fc4eec990df9190eac063255d999bf1712ee`. Phase 1B is in progress on `feature/phase-1b-dataset-import`. See the [implementation record](reviews/phase-1b-implementation.md).
-
-| Status | Capability |
+| Milestone | State and evidence |
 | --- | --- |
-| Implemented | Financial demo and bearer-protected synthetic CSV preview. Phase 1A adds isolated profiles and stores, verified datastore identity and schema, and owner-scoped persistence. The Phase 1B branch adds opt-in synthetic CSV validation, publication and revocation. |
-| Verified | Independent local follow-up passed backend and Neo4j suites on `ba3022f`. All five hosted checks passed on `8dadf22`, which adds only the historical follow-up report. GitHub confirmed the ruleset is effective on main. See [governance verification](reviews/phase-1a-governance-verification.md). |
-| Planned | Complete Phase 1B transport and lifecycle verification and capacity measurements. Phase 1C exact search, dated evidence, JSON export and synthetic E2E. See the [roadmap](mvp-roadmap.md). |
-| Deferred | Advanced entity resolution, fuzzy matching, fraud scoring, community detection, exposure totals, mapping UI, connectors, GDS, PDF, multi-tenant SaaS, billing and cross-customer matching. |
-| Blocked | Real customer intake remains blocked pending verified pilot ingress, secret handling, authorization, resource budgets, audit, retention, deletion and backup restore. |
+| Financial demo | Implemented: dashboard, alerts, investigations, graph, hypergraph, search and case operations against seeded Neo4j. See the [portfolio verification](reviews/portfolio-consolidation.md) for exercised routes and exceptions. |
+| Phase 0.3 | [PR #26](https://github.com/remo-dif/fraudgraph-investigator/pull/26) merged. Its decisions remain part of the engineering record. |
+| Phase 1A | [PR #27](https://github.com/remo-dif/fraudgraph-investigator/pull/27) merged at `0fa8fc4`: separate stores, datastore identity, exact schema and scoped persistence. [Governance evidence](reviews/phase-1a-governance-verification.md). |
+| Phase 1B | [PR #28](https://github.com/remo-dif/fraudgraph-investigator/pull/28) merged at `4b873ed`: synthetic CSV validation, atomic publication, immutable versions, provenance, retries, revocation and cleanup. [Implementation record](reviews/phase-1b-implementation.md). |
+| Spring Boot migration | [PR #29](https://github.com/remo-dif/fraudgraph-investigator/pull/29) merged at `b0abd13`; candidate `abf070c` packaged Framework 7.0.11. The [migration report](reviews/spring-boot-4-migration.md) preserves its original working-tree evidence. Formal closure of the two historical MVC findings was not located. |
+| Demo reliability | [PR #30](https://github.com/remo-dif/fraudgraph-investigator/pull/30) merged at `589a09d`: restored the seeded alert queue and its hypergraph evidence, sanitized demo request errors, and preserved the frontend port through the proxy. |
+| Phase 1C | Deferred and unauthorized: imported-data entity search, analyst UI, evidence traversal and JSON export. Demo graph and search are not connected to import. |
+| Customer data and pilot | Not authorized. Production identity, audit, least-privilege credentials, retention, restore, deployment and capacity validation are not demonstrated. |

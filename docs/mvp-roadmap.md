@@ -1,6 +1,6 @@
 # MVP Roadmap
 
-The first milestone is one synthetic dataset, predefined CSV validation, isolated import, one typed exact search, bounded related events and entities, dated source evidence, minimal reproducible JSON export and scoped delete/revocation. Preserve the demo independently. See [status and deferrals](mvp-status.md).
+This is the historical implementation sequence, not an active commercial roadmap. Phases 1A and 1B merged in PRs #27 and #28. Phase 1C and the pilot are deferred. See [current status](mvp-status.md) and the [maintenance policy](portfolio/maintenance-policy.md).
 
 | Increment | Scope | Gate |
 | --- | --- | --- |
@@ -28,4 +28,4 @@ Decisions to close in the PR: exact maintained Community image and driver combin
 
 ## Measurement
 
-Use seeded fixtures with increasing sizes and realistic skew, plus legitimate device and NAT reuse. Report host/image/heap, fixture seed, concurrency, import rows/sec, disk growth and peak heap/spool, rollback time, p50/p95 search and database hits. Determine limits from measured results. No benchmark result exists yet. Exposure, generalized resolution, clustering and advanced reports are outside this milestone.
+The synthetic import capacity harness measured memory, contention, rollback and cleanup within a fixed overlay. See the [migration and capacity evidence](reviews/portfolio-consolidation.md). No imported-data search benchmark or production capacity claim exists. If evidence queries are ever authorized, verify index plans and bounded traversal on skewed fixtures before discussing throughput.
