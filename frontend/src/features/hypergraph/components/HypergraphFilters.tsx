@@ -1,3 +1,5 @@
+import { RotateCcw } from "lucide-react";
+
 export type HypergraphFilterState = {
   nodeTypes: string[];
   hyperedgeTypes: string[];
@@ -25,9 +27,17 @@ export function HypergraphFilters({
 
   return (
     <section className="hyper-filters">
-      <h2>Filters</h2>
-      <label>
-        Minimum risk
+      <div className="hyper-filter-header">
+        <h2>Filters</h2>
+        <button className="icon-button" type="button" aria-label="Reset filters" title="Reset filters"
+          disabled={!value.minRisk && !value.nodeTypes.length && !value.hyperedgeTypes.length}
+          onClick={() => onChange({ nodeTypes: [], hyperedgeTypes: [], minRisk: 0 })}>
+          <RotateCcw size={16} aria-hidden />
+        </button>
+      </div>
+      <label className="hyper-risk-filter">
+        <span>Minimum risk</span>
+        <span className="hyper-risk-value" aria-hidden>{value.minRisk}</span>
         <input
           type="range"
           min="0"
@@ -35,22 +45,25 @@ export function HypergraphFilters({
           value={value.minRisk}
           onChange={(event) => onChange({ ...value, minRisk: Number(event.target.value) })}
         />
-        <span>{value.minRisk}</span>
       </label>
-      <h3>Node types</h3>
-      {nodeTypes.map((type) => (
-        <label className="check-row" key={type}>
-          <input type="checkbox" checked={value.nodeTypes.includes(type)} onChange={() => toggle("nodeTypes", type)} />
-          {type}
-        </label>
-      ))}
-      <h3>Hyperedge types</h3>
-      {hyperedgeTypes.map((type) => (
-        <label className="check-row" key={type}>
-          <input type="checkbox" checked={value.hyperedgeTypes.includes(type)} onChange={() => toggle("hyperedgeTypes", type)} />
-          {type}
-        </label>
-      ))}
+      <fieldset>
+        <legend>Node types</legend>
+        {nodeTypes.map((type) => (
+          <label className="check-row" key={type}>
+            <input type="checkbox" checked={value.nodeTypes.includes(type)} onChange={() => toggle("nodeTypes", type)} />
+            <span>{type}</span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset>
+        <legend>Hyperedge types</legend>
+        {hyperedgeTypes.map((type) => (
+          <label className="check-row" key={type}>
+            <input type="checkbox" checked={value.hyperedgeTypes.includes(type)} onChange={() => toggle("hyperedgeTypes", type)} />
+            <span>{type.replace(/([a-z])([A-Z])/g, "$1 $2")}</span>
+          </label>
+        ))}
+      </fieldset>
     </section>
   );
 }

@@ -41,8 +41,9 @@ export function HypergraphExplorerPage() {
           </select>
         </label>
         <label className="hypergraph-id-input">
-          <Search size={16} />
-          <input value={id} onChange={(event) => setId(event.target.value)} placeholder="case-seed-001, acct-003, payment-event-txn-0001" />
+          <Search size={16} aria-hidden />
+          <input aria-label="Search by ID" value={id} onChange={(event) => setId(event.target.value)}
+            placeholder="case-seed-001, acct-003, payment-event-txn-0001" />
         </label>
       </section>
       {isLoading ? <LoadingState label="Loading hypergraph events" /> : null}
