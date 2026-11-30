@@ -1,10 +1,12 @@
 # FraudGraph Investigator
 
-FraudGraph Investigator is a production-style portfolio project for graph-based fraud investigation. It combines a React + TypeScript analyst workspace, a Spring Boot REST API, and Neo4j graph modeling to investigate suspicious financial relationships.
+FraudGraph Investigator is an engineering portfolio project about a practical investigation problem: how can an analyst follow suspicious payments across accounts, devices and merchants without losing the context of each event? It combines a React analyst workspace with a Java API and a real Neo4j datastore seeded with fictional records.
 
-The backend uses Java 21 and Spring Boot 4. See the [migration report](docs/reviews/spring-boot-4-migration.md) for runtime compatibility and verification results.
+**Scope:** the financial demo supports dashboard, alerts, investigation detail, entity search, graph and hypergraph exploration, and case mutations. An isolated, opt-in API validates and imports synthetic CSV. The demo does not search those imported datasets. This is not a commercial product, a production deployment, or a system approved for customer data.
 
-The app is intentionally not mock-only: the backend seeds Neo4j with customers, accounts, cards, devices, IP addresses, merchants, transactions, alerts, and cases on first startup, then serves real graph queries to the UI.
+**Stack:** Java 21, Spring Boot 4.1.3, Spring Security, Spring Data Neo4j and Cypher; React, TypeScript, TanStack Query and React Flow; Docker Compose, Testcontainers, GitHub Actions and Trivy.
+
+[Engineering case study](docs/portfolio/fraudgraph-case-study.md) · [Demo script](docs/portfolio/demo-video-script.md) · [Verification evidence](docs/reviews/portfolio-consolidation.md)
 
 ## Architecture
 
@@ -12,11 +14,11 @@ The app is intentionally not mock-only: the backend seeds Neo4j with customers, 
 flowchart LR
   Analyst["Fraud analyst"] --> UI["React + TypeScript frontend"]
   UI --> API["Spring Boot REST API"]
-  API --> Services["Service layer"]
-  Services --> Repositories["Spring Data Neo4j + Neo4jClient repositories"]
-  Repositories --> Neo4j[("Neo4j graph database")]
-  API --> Seeder["Startup seed loader"]
-  Seeder --> Neo4j
+  API --> Services["Demo services / repositories"]
+  Services --> Neo4j[("Seeded demo Neo4j")]
+  Operator["Local synthetic CSV client"] --> Import["Same backend artifact, separate import profile"]
+  Import --> Lifecycle["Token gate / validation / version publication"]
+  Lifecycle --> ImportDb[("Separate import Neo4j")]
 ```
 
 ## Data Model
@@ -44,6 +46,13 @@ flowchart LR
 - TanStack Query data access and React Flow graph visualization.
 - Docker Compose setup for frontend, backend, and Neo4j.
 - Focused backend and frontend tests.
+
+### Engineering Highlights
+
+- **Event-centric hypergraph:** a payment is a virtual hyperedge with typed participant roles such as payer, merchant and device. Neo4j stores ordinary nodes and relationships; the API projects them and React Flow renders an event node with participant links. This keeps payment context without a second database.
+- **Controlled import:** a fixed CSV contract produces a digest-bearing validation receipt. Publishing binds the receipt to the submitted bytes and creates a scoped immutable version with source observations. Equivalent retries are idempotent; revocation precedes resumable cleanup.
+- **Security boundaries:** separate Neo4j instances, credentials and datastore identity markers guard against accidental routing. Import is loopback-bound, bearer-gated and owner-scoped. The financial demo is not an authenticated analyst system; keep it on a trusted local host.
+- **Local capacity:** three exact-candidate runs on `abf070c` retained **24.4–26.0% Neo4j headroom** at kernel peak with 1,536 MiB Neo4j and 512 MiB API limits. No limit events, OOM kills or restarts were observed. These results cover only the synthetic workload, not production throughput. See the [verification report](docs/reviews/portfolio-consolidation.md).
 
 ## Run Locally
 
@@ -183,33 +192,28 @@ npm install
 npm test
 ```
 
-Recommended end-to-end test path:
+Suggested walkthrough:
 
 - Start `docker compose up --build`.
-- Use Playwright to open `/`, verify dashboard metrics render, navigate to Alerts, open `alert-001`, then verify the investigation graph and recommended actions are visible.
+- Open the dashboard, then [Alerts](http://localhost:5173/alerts). Open **Shared device mule cluster** and inspect the transaction timeline and related entities. **Create case** writes only to the synthetic demo store.
+- In Search, query `acct`. Use a result in Graph Explorer to inspect neighboring entities, then open Hypergraph and load `case-seed-001` to compare event participants.
+- A browser walkthrough and the API smoke have different coverage. See [testing](docs/testing.md) for the mandatory gates.
 
 ## Screenshots
 
-Add screenshots here after running locally:
+![FraudGraph synthetic dashboard](docs/assets/screenshots/dashboard.png)
 
-- Dashboard command center
-- Alert queue
-- Investigation detail
-- Graph explorer with filtered relationship types
-- Search results
+[Alert queue](docs/assets/screenshots/alerts.png) · [Investigation detail](docs/assets/screenshots/investigation.png) · [Graph explorer](docs/assets/screenshots/graph.png) · [Hypergraph explorer](docs/assets/screenshots/hypergraph.png) · [Entity search](docs/assets/screenshots/search.png)
 
-## Future Improvements
+These are real 1440 × 1000 browser captures of the synthetic demo.
 
-- Add analyst authentication and role-based authorization.
-- Persist manual notes and case disposition history.
-- Add incremental detection jobs instead of request-time pattern detection.
-- Add Testcontainers-backed repository tests for full Cypher verification.
-- Add graph layout persistence and saved investigation workspaces.
-- Add alert assignment, SLA timers, and audit logging.
+## Limitations and Maintenance
+
+The project is maintained as a portfolio, not a product roadmap. Priorities are reproducible local setup, security updates and serious demo defects. Imported-data search, analyst authentication, production deployment and customer intake are outside the scope. See the [maintenance policy](docs/portfolio/maintenance-policy.md) and [technical debt register](docs/technical-debt-report.md). No repository-wide license was found at the reviewed baseline; confirm publication and reuse rights before distribution.
 
 ## Architecture Documentation
 
-For investigative search, start with the [MVP status](docs/mvp-status.md), [target architecture](docs/target-architecture.md), [incremental roadmap](docs/mvp-roadmap.md), and [Phase 0.3 reconciliation](docs/architecture-reconciliation.md). The financial demo and authenticated synthetic preview are current capabilities. Imported-data persistence and its release gates are planned.
+For current status, see the [milestone ledger](docs/mvp-status.md) and [architecture](docs/target-architecture.md). The [roadmap](docs/mvp-roadmap.md) preserves the original sequence, including deferred Phase 1C. ADRs cover [hypergraph projection](docs/adr/0001-hypergraph-layer-over-neo4j.md), [physical isolation](docs/adr/0002-dataset-isolation.md), [evidence identity](docs/adr/0003-versioned-evidence.md), [publication](docs/adr/0004-import-publication.md), and [deferred evidence queries](docs/adr/0005-bounded-evidence-queries.md).
 
 The original architecture assessment, technical debt report and PR roadmap below describe the demo-era baseline.
 

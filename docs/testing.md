@@ -2,13 +2,14 @@
 
 ## Required imported-data gate
 
-The mandatory XML verifier requires the two Phase 1A cases plus `serializesPublicationAndRevocationInBothOrders` and `verifiesSyntheticPublicationAndHttpAdmission`. Test coverage and remaining gaps are recorded in the [Phase 1B implementation report](reviews/phase-1b-implementation.md).
+The mandatory XML verifier requires six named Neo4j cases: the two Phase 1A cases plus publication/revocation ordering, embedded HTTP admission, and both connector flush cases. The latter assert the receipt guard is held through flush and recovered after failure.
 
 The `Neo4j Community integration` CI job runs the actual repository and two Community instances through Testcontainers. It executes before the demo smoke. The active `Protect main` ruleset requires both checks, frontend and backend checks, and the Trivy job. See [governance verification](reviews/phase-1a-governance-verification.md). Reproduce locally with Java 21, Gradle 8.14.3 and an accessible Docker daemon:
 
 ```bash
 docker info
 gradle :backend:test :backend:neo4jIntegrationTest --no-daemon
+python3 scripts/verify-neo4j-results.py
 docker compose config --quiet
 docker compose -p fraudgraph-import -f docker-compose.import.yml config --quiet
 ```
@@ -21,13 +22,13 @@ CI clears previous reports, forces Testcontainers execution, checks the mandator
 | --- | --- |
 | 1A | Clean schema initialization and rerun, composite uniqueness, application missing-key rejection, scoped reads/writes, overlapping dataset IDs, mismatched relationship rejection, server-derived actor policy and anonymous/wrong-owner denial, transaction rollback. |
 | 1B | Concurrent identical imports, corrected version preservation, aborted import and retry, publication/delete races, revoked access and repeatable deletion. Embedded HTTP checks raw CSV size, unsupported multipart, malformed input, unauthorized admission, concurrent admission and a stalled upload during revocation. |
-| 1C | Row/field/timestamp provenance, benign device and NAT fixtures, injected cross-scope edge exclusion, index seek plan, bounded hub, deadline/truncation and redacted output. E2E selects the synthetic fixture, validates and imports it, searches a device, asserts dated related evidence, downloads JSON, deletes and verifies search and export are revoked. |
+| 1C (deferred) | Proposed tests for scoped queries, index plans, bounded hubs and provenance. No imported-data search or export E2E is implemented. |
 
 The existing sections below describe the demo test baseline and demo journey.
 
 ## Backend
 
-Current tests cover service composition and source-level query presence. The next quality step is behavior testing against Neo4j.
+Fast tests cover service composition, preview behavior and query contracts. The mandatory suite already checks the import persistence and HTTP lifecycle against real Neo4j. Broader demo Cypher and contract assertions remain useful.
 
 Recommended coverage:
 
@@ -51,7 +52,7 @@ Recommended coverage:
 
 1. Start `docker compose up --build`.
 2. Open dashboard and verify seeded alert metrics.
-3. Navigate to Alerts and open `alert-001`.
+3. Open Alerts and follow **Shared device mule cluster** to `/investigations/alert-001`.
 4. Create a case.
 5. Open Hypergraph Explorer for `case-seed-001`.
 6. Verify shared device and merchant burst clusters are highlighted.
