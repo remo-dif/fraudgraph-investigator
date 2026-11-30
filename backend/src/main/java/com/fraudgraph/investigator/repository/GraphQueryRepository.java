@@ -74,15 +74,16 @@ public class GraphQueryRepository {
                 .fetchAs(AlertListItemDto.class)
                 .mappedBy((typeSystem, record) -> {
                     Node alert = record.get("alert").asNode();
-                    Node entity = record.get("acct").isNull() ? record.get("tx").asNode() : record.get("acct").asNode();
+                    Node entity = !record.get("acct").isNull() ? record.get("acct").asNode()
+                            : !record.get("tx").isNull() ? record.get("tx").asNode() : null;
                     return new AlertListItemDto(
                             alert.get("id").asString(),
                             alert.get("title").asString(),
                             alert.get("status").asString(),
                             alert.get("severity").asString(),
                             alert.get("riskScore").asInt(),
-                            entity.get("id").asString(),
-                            labelFor(entity),
+                            entity == null ? alert.get("id").asString() : entity.get("id").asString(),
+                            entity == null ? "No linked transaction" : labelFor(entity),
                             offset(alert.get("createdAt").asString())
                     );
                 })

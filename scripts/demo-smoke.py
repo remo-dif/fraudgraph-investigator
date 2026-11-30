@@ -24,6 +24,14 @@ else:
     raise SystemExit("Demo API never became ready")
 
 dashboard = read("/api/dashboard/summary")
+alerts = read("/api/alerts")
+seeded_alerts = {f"alert-{sequence:03d}" for sequence in range(1, 6)}
+if not seeded_alerts.issubset({alert["id"] for alert in alerts}):
+    raise SystemExit("Missing seeded alerts in the queue")
+for alert_id in sorted(seeded_alerts):
+    detail = read(f"/api/alerts/{alert_id}")
+    if detail["id"] != alert_id or not detail["timeline"]:
+        raise SystemExit(f"Missing seeded investigation timeline for {alert_id}")
 graph = read("/api/hypergraph/cases/case-seed-001")
 if not graph["nodes"] or not graph["hyperedges"]:
     raise SystemExit("Missing seeded case graph")

@@ -14,6 +14,12 @@ import org.springframework.stereotype.Component;
 @Component
 public class DataSeeder implements CommandLineRunner {
     private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
+    private static final Map<String, String> SEEDED_ALERT_TRANSACTIONS = Map.of(
+            "alert-001", transactionId(6),
+            "alert-002", "txn-loop-001",
+            "alert-003", transactionId(61),
+            "alert-004", transactionId(91),
+            "alert-005", transactionId(100));
     private final Neo4jClient neo4jClient;
 
     public DataSeeder(Neo4jClient neo4jClient, DatastoreIdentity verifiedIdentity) {
@@ -28,6 +34,9 @@ public class DataSeeder implements CommandLineRunner {
                 .one()
                 .orElse(0L);
         if (customers > 0) {
+            if (repairSeededAlertLinks() > 0) {
+                seedAlertEvents();
+            }
             log.info("Neo4j seed data already exists; skipping seed loader");
             return;
         }
@@ -181,7 +190,7 @@ public class DataSeeder implements CommandLineRunner {
                             MERGE (account)-[:INITIATED]->(tx)
                             MERGE (tx)-[:SENT_TO]->(merchant)
                             """)
-                    .bind("txn-%04d".formatted(i)).to("id")
+                    .bind(transactionId(i)).to("id")
                     .bind(structured ? "WIRE" : i % 5 == 0 ? "TRANSFER" : "CARD_PURCHASE").to("type")
                     .bind(amount).to("amount")
                     .bind(i % 4 == 0 ? "mobile" : i % 4 == 1 ? "web" : "card-present").to("channel")
@@ -221,20 +230,19 @@ public class DataSeeder implements CommandLineRunner {
 
     private void seedAlertsAndCase() {
         List<Map<String, Object>> alerts = List.of(
-                Map.of("id", "alert-001", "title", "Shared device mule cluster", "tx", "txn-006", "severity", "HIGH", "score", 88),
-                Map.of("id", "alert-002", "title", "Circular transfer loop", "tx", "txn-loop-001", "severity", "CRITICAL", "score", 96),
-                Map.of("id", "alert-003", "title", "Merchant concentration spike", "tx", "txn-061", "severity", "MEDIUM", "score", 77),
-                Map.of("id", "alert-004", "title", "Sub-threshold wire structuring", "tx", "txn-091", "severity", "HIGH", "score", 84),
-                Map.of("id", "alert-005", "title", "Previously suspicious counterparty proximity", "tx", "txn-100", "severity", "HIGH", "score", 86)
+                Map.of("id", "alert-001", "title", "Shared device mule cluster", "severity", "HIGH", "score", 88),
+                Map.of("id", "alert-002", "title", "Circular transfer loop", "severity", "CRITICAL", "score", 96),
+                Map.of("id", "alert-003", "title", "Merchant concentration spike", "severity", "MEDIUM", "score", 77),
+                Map.of("id", "alert-004", "title", "Sub-threshold wire structuring", "severity", "HIGH", "score", 84),
+                Map.of("id", "alert-005", "title", "Previously suspicious counterparty proximity", "severity", "HIGH", "score", 86)
         );
         alerts.forEach(alert -> neo4jClient.query("""
+                        MATCH (tx:Transaction {id: $tx})
                         CREATE (a:Alert {
                           id: $id, title: $title, status: 'OPEN', severity: $severity,
                           riskScore: $score, description: $description, createdAt: $createdAt,
                           riskReasons: $riskReasons, recommendedActions: $recommendedActions
                         })
-                        WITH a
-                        MATCH (tx:Transaction {id: $tx})
                         MERGE (a)-[:FLAGS]->(tx)
                         """)
                 .bind(alert.get("id")).to("id")
@@ -245,7 +253,7 @@ public class DataSeeder implements CommandLineRunner {
                 .bind(OffsetDateTime.now().minusHours(4).toString()).to("createdAt")
                 .bind(List.of("Graph connectivity exceeded baseline", "Transaction behavior matched known typology")).to("riskReasons")
                 .bind(List.of("Review graph neighborhood", "Verify customer intent", "Consider temporary controls")).to("recommendedActions")
-                .bind(alert.get("tx")).to("tx")
+                .bind(SEEDED_ALERT_TRANSACTIONS.get(alert.get("id"))).to("tx")
                 .run());
 
         neo4jClient.query("""
@@ -262,6 +270,27 @@ public class DataSeeder implements CommandLineRunner {
                 .bind(OffsetDateTime.now().minusHours(2).toString()).to("createdAt")
                 .bind(List.of("Escalate to senior analyst", "Prepare SAR decision memo", "Preserve access logs")).to("actions")
                 .run();
+    }
+
+    private static String transactionId(int sequence) {
+        return "txn-%04d".formatted(sequence);
+    }
+
+    private long repairSeededAlertLinks() {
+        return neo4jClient.query("""
+                        UNWIND keys($targets) AS alertId
+                        MATCH (alert:Alert {id: alertId})
+                        WHERE NOT (alert)-[:FLAGS]->()
+                        MATCH (tx:Transaction)
+                        WHERE tx.id = $targets[alertId]
+                        MERGE (alert)-[:FLAGS]->(tx)
+                        RETURN count(alert)
+                        """)
+                .bind(SEEDED_ALERT_TRANSACTIONS).to("targets")
+                .fetchAs(Long.class)
+                .mappedBy((typeSystem, record) -> record.get(0).asLong())
+                .one()
+                .orElse(0L);
     }
 
     private void seedHypergraphEvents() {
@@ -298,6 +327,10 @@ public class DataSeeder implements CommandLineRunner {
                         MERGE (participant)-[:PARTICIPATED_IN]->(event)
                         """).run();
 
+        seedAlertEvents();
+    }
+
+    private void seedAlertEvents() {
         neo4jClient.query("""
                         MATCH (alert:Alert)-[:FLAGS]->(tx:Transaction)<-[:DERIVED_FROM]-(payment:PaymentEvent)
                         MERGE (event:AlertEvent {id: 'alert-event-' + alert.id})
