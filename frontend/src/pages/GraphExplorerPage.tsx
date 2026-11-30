@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { EntityList } from "../components/EntityList";
 import { ErrorState } from "../components/ErrorState";
+import { FilterOptions } from "../components/FilterOptions";
 import { GraphCanvas } from "../components/GraphCanvas";
 import { LoadingState } from "../components/LoadingState";
 import { PageHeader } from "../components/PageHeader";
@@ -45,33 +46,20 @@ export function GraphExplorerPage() {
         <aside className="explorer-sidebar">
           <div className="search-panel compact">
             <Search size={16} aria-hidden />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find entity" />
+            <input aria-label="Find entity" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find entity" />
           </div>
           <EntityList entities={searchResults.slice(0, 6)} onSelect={focusEntity} />
-          <div className="filter-block">
-            <h3>Node types</h3>
-            {nodeTypes.map((type) => (
-              <label key={type} className="check-row">
-                <input type="checkbox" checked={selectedTypes.includes(type)} onChange={() => toggle(type, selectedTypes, setSelectedTypes)} />
-                {type}
-              </label>
-            ))}
-          </div>
-          <div className="filter-block">
-            <h3>Relationships</h3>
-            {relationTypes.map((type) => (
-              <label key={type} className="check-row">
-                <input type="checkbox" checked={selectedRelations.includes(type)} onChange={() => toggle(type, selectedRelations, setSelectedRelations)} />
-                {type}
-              </label>
-            ))}
-          </div>
+          <FilterOptions label="Node types" options={nodeTypes} selected={selectedTypes}
+            onToggle={type => toggle(type, selectedTypes, setSelectedTypes)} />
+          <FilterOptions label="Relationships" options={relationTypes} selected={selectedRelations}
+            onToggle={type => toggle(type, selectedRelations, setSelectedRelations)} />
           <div className="button-row">
             <button className="secondary-button" type="button" onClick={() => refetch()}>
               <UnfoldHorizontal size={15} /> Expand
             </button>
-            <button className="secondary-button" type="button" onClick={() => { setSelectedTypes([]); setSelectedRelations([]); }}>
-              <RotateCcw size={15} /> Reset
+            <button className="secondary-button" type="button" disabled={!selectedTypes.length && !selectedRelations.length}
+              onClick={() => { setSelectedTypes([]); setSelectedRelations([]); }}>
+              <RotateCcw size={15} aria-hidden /> Reset filters
             </button>
           </div>
         </aside>

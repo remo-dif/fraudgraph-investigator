@@ -393,23 +393,22 @@ td {
   padding: 16px;
 }
 
-.filter-block {
+.explorer-sidebar .facet-options {
   border-top: 1px solid #e2e8f0;
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-block: 14px;
 }
 
-.filter-block h3 {
-  font-size: 13px;
-  margin: 0 0 8px;
-  text-transform: uppercase;
+.explorer-sidebar .facet-options legend {
+  padding-right: 8px;
 }
 
-.check-row {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  min-height: 28px;
+.explorer-sidebar .button-row {
+  flex-wrap: wrap;
+}
+
+.explorer-sidebar .secondary-button:disabled {
+  color: #64748b;
+  cursor: default;
 }
 
 .graph-workspace .graph-canvas {
@@ -587,14 +586,14 @@ td {
   cursor: default;
 }
 
-.hyper-filters fieldset {
+.facet-options {
   border: 0;
   margin: 0;
   min-width: 0;
   padding: 0;
 }
 
-.hyper-filters legend {
+.facet-options legend {
   color: #475569;
   font-size: 12px;
   font-weight: 700;
@@ -603,7 +602,7 @@ td {
   text-transform: uppercase;
 }
 
-.hyper-filters .check-row {
+.facet-options .check-row {
   align-items: center;
   border-radius: 6px;
   display: grid;
@@ -614,22 +613,22 @@ td {
   cursor: pointer;
 }
 
-.hyper-filters .check-row:is(:hover, :focus-within) {
+.facet-options .check-row:is(:hover, :focus-within) {
   background: #f1f5f9;
 }
 
-.hyper-filters .check-row:has(:checked) {
+.facet-options .check-row:has(:checked) {
   background: #ecfdf5;
 }
 
-.hyper-filters .check-row input {
+.facet-options .check-row input {
   accent-color: #0f766e;
   height: 16px;
   margin: 0;
   width: 16px;
 }
 
-.hyper-filters .check-row span {
+.facet-options .check-row span {
   overflow-wrap: anywhere;
 }
 
@@ -911,6 +910,14 @@ td {
 
   .nav-link {
     min-height: 44px;
+  }
+
+  .sidebar .brand {
+    margin-bottom: 12px;
+  }
+
+  .page-header h1 {
+    overflow-wrap: anywhere;
   }
 
   .investigation-header :is(.primary-button, .secondary-link),

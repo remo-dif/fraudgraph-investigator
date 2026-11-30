@@ -1,4 +1,5 @@
 import { RotateCcw } from "lucide-react";
+import { FilterOptions } from "../../../components/FilterOptions";
 
 export type HypergraphFilterState = {
   nodeTypes: string[];
@@ -46,24 +47,10 @@ export function HypergraphFilters({
           onChange={(event) => onChange({ ...value, minRisk: Number(event.target.value) })}
         />
       </label>
-      <fieldset>
-        <legend>Node types</legend>
-        {nodeTypes.map((type) => (
-          <label className="check-row" key={type}>
-            <input type="checkbox" checked={value.nodeTypes.includes(type)} onChange={() => toggle("nodeTypes", type)} />
-            <span>{type}</span>
-          </label>
-        ))}
-      </fieldset>
-      <fieldset>
-        <legend>Hyperedge types</legend>
-        {hyperedgeTypes.map((type) => (
-          <label className="check-row" key={type}>
-            <input type="checkbox" checked={value.hyperedgeTypes.includes(type)} onChange={() => toggle("hyperedgeTypes", type)} />
-            <span>{type.replace(/([a-z])([A-Z])/g, "$1 $2")}</span>
-          </label>
-        ))}
-      </fieldset>
+      <FilterOptions label="Node types" options={nodeTypes} selected={value.nodeTypes}
+        onToggle={type => toggle("nodeTypes", type)} />
+      <FilterOptions label="Hyperedge types" options={hyperedgeTypes} selected={value.hyperedgeTypes}
+        onToggle={type => toggle("hyperedgeTypes", type)} />
     </section>
   );
 }
