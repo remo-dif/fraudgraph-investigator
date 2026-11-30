@@ -393,23 +393,22 @@ td {
   padding: 16px;
 }
 
-.filter-block {
+.explorer-sidebar .facet-options {
   border-top: 1px solid #e2e8f0;
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-block: 14px;
 }
 
-.filter-block h3 {
-  font-size: 13px;
-  margin: 0 0 8px;
-  text-transform: uppercase;
+.explorer-sidebar .facet-options legend {
+  padding-right: 8px;
 }
 
-.check-row {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  min-height: 28px;
+.explorer-sidebar .button-row {
+  flex-wrap: wrap;
+}
+
+.explorer-sidebar .secondary-button:disabled {
+  color: #64748b;
+  cursor: default;
 }
 
 .graph-workspace .graph-canvas {
@@ -418,12 +417,13 @@ td {
 }
 
 .hypergraph-toolbar {
-  align-items: center;
+  align-items: end;
   background: #ffffff;
   border: 1px solid #dbe3ee;
   border-radius: 8px;
-  display: flex;
+  display: grid;
   gap: 12px;
+  grid-template-columns: auto minmax(0, 1fr);
   margin-bottom: 16px;
   padding: 14px;
 }
@@ -441,26 +441,38 @@ td {
 .hypergraph-toolbar input {
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  min-height: 38px;
+  height: 40px;
   padding: 0 10px;
 }
 
 .hypergraph-id-input {
-  flex: 1;
-  min-width: 260px;
+  min-width: 0;
   position: relative;
 }
 
 .hypergraph-id-input svg {
-  bottom: 11px;
   color: #64748b;
   left: 10px;
+  pointer-events: none;
   position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .hypergraph-id-input input {
   padding-left: 34px;
   width: 100%;
+}
+
+@media (max-width: 480px) {
+  .hypergraph-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hypergraph-toolbar select,
+  .hypergraph-toolbar input {
+    height: 44px;
+  }
 }
 
 .hypergraph-layout {
@@ -544,25 +556,99 @@ td {
 
 .hyper-filters {
   display: grid;
-  gap: 8px;
+  gap: 14px;
 }
 
-.hyper-filters h2,
 .hyper-details h2 {
   font-size: 16px;
   margin: 0 0 8px;
 }
 
-.hyper-filters h3,
 .hyper-details h3 {
   font-size: 12px;
   margin: 12px 0 4px;
   text-transform: uppercase;
 }
 
-.hyper-filters label {
+.hyper-filter-header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.hyper-filter-header h2 {
+  font-size: 16px;
+  margin: 0;
+}
+
+.hyper-filter-header button:disabled {
+  color: #64748b;
+  cursor: default;
+}
+
+.facet-options {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.facet-options legend {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 4px;
+  padding: 0;
+  text-transform: uppercase;
+}
+
+.facet-options .check-row {
+  align-items: center;
+  border-radius: 6px;
   display: grid;
-  gap: 6px;
+  gap: 10px;
+  grid-template-columns: 16px minmax(0, 1fr);
+  min-height: 36px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.facet-options .check-row:is(:hover, :focus-within) {
+  background: #f1f5f9;
+}
+
+.facet-options .check-row:has(:checked) {
+  background: #ecfdf5;
+}
+
+.facet-options .check-row input {
+  accent-color: #0f766e;
+  height: 16px;
+  margin: 0;
+  width: 16px;
+}
+
+.facet-options .check-row span {
+  overflow-wrap: anywhere;
+}
+
+.hyper-risk-filter {
+  align-items: center;
+  display: grid;
+  gap: 4px 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.hyper-risk-value {
+  color: #0f766e;
+  font-variant-numeric: tabular-nums;
+}
+
+.hyper-risk-filter input {
+  accent-color: #0f766e;
+  grid-column: 1 / -1;
+  margin: 0;
+  width: 100%;
 }
 
 .hyper-legend {
@@ -819,11 +905,19 @@ td {
 
   .nav-list {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
   }
 
   .nav-link {
     min-height: 44px;
+  }
+
+  .sidebar .brand {
+    margin-bottom: 12px;
+  }
+
+  .page-header h1 {
+    overflow-wrap: anywhere;
   }
 
   .investigation-header :is(.primary-button, .secondary-link),
