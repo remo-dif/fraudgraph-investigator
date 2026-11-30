@@ -34,9 +34,7 @@ public class DataSeeder implements CommandLineRunner {
                 .one()
                 .orElse(0L);
         if (customers > 0) {
-            if (repairSeededAlertLinks() > 0) {
-                seedAlertEvents();
-            }
+            reconcileSeededAlertEvidence();
             log.info("Neo4j seed data already exists; skipping seed loader");
             return;
         }
@@ -243,7 +241,6 @@ public class DataSeeder implements CommandLineRunner {
                           riskScore: $score, description: $description, createdAt: $createdAt,
                           riskReasons: $riskReasons, recommendedActions: $recommendedActions
                         })
-                        MERGE (a)-[:FLAGS]->(tx)
                         """)
                 .bind(alert.get("id")).to("id")
                 .bind(alert.get("title")).to("title")
@@ -274,23 +271,6 @@ public class DataSeeder implements CommandLineRunner {
 
     private static String transactionId(int sequence) {
         return "txn-%04d".formatted(sequence);
-    }
-
-    private long repairSeededAlertLinks() {
-        return neo4jClient.query("""
-                        UNWIND keys($targets) AS alertId
-                        MATCH (alert:Alert {id: alertId})
-                        WHERE NOT (alert)-[:FLAGS]->()
-                        MATCH (tx:Transaction)
-                        WHERE tx.id = $targets[alertId]
-                        MERGE (alert)-[:FLAGS]->(tx)
-                        RETURN count(alert)
-                        """)
-                .bind(SEEDED_ALERT_TRANSACTIONS).to("targets")
-                .fetchAs(Long.class)
-                .mappedBy((typeSystem, record) -> record.get(0).asLong())
-                .one()
-                .orElse(0L);
     }
 
     private void seedHypergraphEvents() {
@@ -327,22 +307,32 @@ public class DataSeeder implements CommandLineRunner {
                         MERGE (participant)-[:PARTICIPATED_IN]->(event)
                         """).run();
 
-        seedAlertEvents();
+        reconcileSeededAlertEvidence();
     }
 
-    private void seedAlertEvents() {
+    private void reconcileSeededAlertEvidence() {
+        // One write transaction for the expected flag, event and participant links.
         neo4jClient.query("""
-                        MATCH (alert:Alert)-[:FLAGS]->(tx:Transaction)<-[:DERIVED_FROM]-(payment:PaymentEvent)
+                        UNWIND keys($targets) AS alertId
+                        MATCH (alert:Alert {id: alertId})
+                        MATCH (payment:PaymentEvent {id: 'payment-event-' + $targets[alertId]})
+                              -[:DERIVED_FROM]->(tx:Transaction)
+                        WHERE tx.id = $targets[alertId]
+                          AND (EXISTS { MATCH (alert)-[:FLAGS]->(tx) }
+                               OR NOT EXISTS { MATCH (alert)-[:FLAGS]->() })
+                        MERGE (alert)-[:FLAGS]->(tx)
                         MERGE (event:AlertEvent {id: 'alert-event-' + alert.id})
                         SET event.label = alert.title,
                             event.riskScore = alert.riskScore,
                             event.timestamp = alert.createdAt,
                             event.severity = alert.severity
                         MERGE (event)-[:DERIVED_FROM]->(tx)
-                        WITH event, payment, alert
-                        MATCH (participant)-[:PARTICIPATED_IN]->(payment)
-                        MERGE (participant)-[:PARTICIPATED_IN]->(event)
                         MERGE (alert)-[:PARTICIPATED_IN]->(event)
-                        """).run();
+                        WITH event, payment
+                        OPTIONAL MATCH (participant)-[:PARTICIPATED_IN]->(payment)
+                        WITH event, collect(DISTINCT participant) AS participants
+                        FOREACH (participant IN participants |
+                            MERGE (participant)-[:PARTICIPATED_IN]->(event))
+                        """).bind(SEEDED_ALERT_TRANSACTIONS).to("targets").run();
     }
 }

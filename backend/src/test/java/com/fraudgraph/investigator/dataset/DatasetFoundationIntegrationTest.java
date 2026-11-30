@@ -60,6 +60,7 @@ class DatasetFoundationIntegrationTest {
                 assertServletRenderingBoundary(demoApp);
                 assertServletRenderingBoundary(importApp);
                 assertThat(demoApp.getBeansOfType(DataSeeder.class)).hasSize(1);
+                verifyDemoAlertReconciliation(demoApp.getBean(DataSeeder.class), demoApp.getBean(Driver.class));
                 assertThat(importApp.getBeansOfType(DataSeeder.class)).isEmpty();
                 assertThat(importApp.containsBean("dashboardController")).isFalse();
                 assertThat(importApp.containsBean("datasetPreviewController")).isFalse();
@@ -172,6 +173,41 @@ class DatasetFoundationIntegrationTest {
                         .hasStackTraceContaining("Incompatible dataset constraint: imported_event_id");
                 assertThat(session.run("SHOW CONSTRAINTS YIELD name,labelsOrTypes WHERE name='imported_event_id' RETURN labelsOrTypes")
                         .single().get(0).asList(org.neo4j.driver.Value::asString)).containsExactly("WrongLabel");
+            }
+        }
+    }
+
+    private static void verifyDemoAlertReconciliation(DataSeeder seeder, Driver driver) {
+        try (var session = driver.session()) {
+            // Preserve FLAGS for alert-001, but remove both parts for alert-003.
+            session.run("""
+                    MATCH (event:AlertEvent)
+                    WHERE event.id IN ['alert-event-alert-001', 'alert-event-alert-003']
+                    DETACH DELETE event
+                    """).consume();
+            session.run("MATCH (:Alert {id:'alert-003'})-[flag:FLAGS]->() DELETE flag").consume();
+            session.run("""
+                    MATCH (tx:Transaction {id:'txn-0006'})
+                    CREATE (:Alert {id:'review-unrelated'})-[:FLAGS]->(tx)
+                    """).consume();
+
+            for (int restart = 0; restart < 2; restart++) {
+                seeder.run();
+                assertThat(session.run("""
+                        MATCH (alert:Alert)-[:FLAGS]->(tx:Transaction)<-[:DERIVED_FROM]-(event:AlertEvent)
+                        WHERE event.id = 'alert-event-' + alert.id
+                        MATCH (alert)-[:PARTICIPATED_IN]->(event)
+                        RETURN alert.id + ':' + tx.id
+                        """).list(row -> row.get(0).asString())).containsExactlyInAnyOrder(
+                        "alert-001:txn-0006", "alert-002:txn-loop-001", "alert-003:txn-0061",
+                        "alert-004:txn-0091", "alert-005:txn-0100");
+                assertThat(session.run("""
+                        MATCH (:Alert {id:'review-unrelated'})-[:FLAGS]->(:Transaction {id:'txn-0006'})
+                        RETURN count(*)
+                        """).single().get(0).asLong()).isEqualTo(1);
+                assertThat(session.run("""
+                        MATCH (event:AlertEvent {id:'alert-event-review-unrelated'}) RETURN count(event)
+                        """).single().get(0).asLong()).isZero();
             }
         }
     }

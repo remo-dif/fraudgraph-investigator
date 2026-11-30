@@ -32,6 +32,11 @@ for alert_id in sorted(seeded_alerts):
     detail = read(f"/api/alerts/{alert_id}")
     if detail["id"] != alert_id or not detail["timeline"]:
         raise SystemExit(f"Missing seeded investigation timeline for {alert_id}")
+    event_id = f"alert-event-{alert_id}"
+    event_graph = read(f"/api/hypergraph/events/{event_id}")
+    if not any(edge["id"] == event_id and alert_id in edge["connectedNodeIds"]
+               for edge in event_graph["hyperedges"]):
+        raise SystemExit(f"Missing seeded hypergraph evidence for {alert_id}")
 graph = read("/api/hypergraph/cases/case-seed-001")
 if not graph["nodes"] or not graph["hyperedges"]:
     raise SystemExit("Missing seeded case graph")
