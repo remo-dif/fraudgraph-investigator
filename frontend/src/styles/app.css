@@ -905,7 +905,7 @@ td {
 
   .nav-list {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
   }
 
   .nav-link {
