@@ -1,7 +1,8 @@
-import { ArrowLeft, BriefcaseBusiness } from "lucide-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router";
+import { ArrowLeft } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useLocation, useParams } from "react-router";
 import { api } from "../api/client";
+import { CreateCaseAction } from "../components/CreateCaseAction";
 import { EntityList } from "../components/EntityList";
 import { ErrorState } from "../components/ErrorState";
 import { GraphCanvas } from "../components/GraphCanvas";
@@ -9,36 +10,35 @@ import { LoadingState } from "../components/LoadingState";
 import { PageHeader } from "../components/PageHeader";
 import { RiskBadge } from "../components/RiskBadge";
 import { Timeline } from "../components/Timeline";
+import { readAlertQueueReturn } from "./alertQueueReturn";
 
 export function InvestigationDetailPage() {
   const { alertId = "" } = useParams();
+  const { state } = useLocation();
+  const returnState = readAlertQueueReturn(state);
+  const backToAlerts = <Link className="secondary-link" to={{ pathname: "/alerts", search: returnState?.search }}
+    state={returnState}><ArrowLeft size={15} aria-hidden /> Alerts</Link>;
   const { data, isLoading, error } = useQuery({ queryKey: ["alert", alertId], queryFn: () => api.alert(alertId), enabled: Boolean(alertId) });
-  const createCase = useMutation({
-    mutationFn: () =>
-      api.createCase({
-        title: data ? `Case review: ${data.title}` : "New investigation case",
-        alertIds: [alertId],
-        recommendedActions: data?.recommendedActions,
-      }),
-  });
 
   if (isLoading) return <LoadingState />;
-  if (error || !data) return <ErrorState message="Unable to load investigation detail." />;
+  if (error || !data) return <>
+    <PageHeader title="Investigation detail" actions={backToAlerts} />
+    <ErrorState message="Unable to load investigation detail." />
+  </>;
 
   return (
     <>
-      <PageHeader
+      <div className="investigation-header"><PageHeader
         title={data.title}
         eyebrow="Investigation detail"
         actions={
           <>
-            <Link className="secondary-link" to="/alerts"><ArrowLeft size={15} /> Alerts</Link>
-            <button className="primary-button" type="button" onClick={() => createCase.mutate()}>
-              <BriefcaseBusiness size={16} /> Create case
-            </button>
+            {backToAlerts}
+            <CreateCaseAction key={alertId} alertId={alertId}
+              title={`Case review: ${data.title}`} recommendedActions={data.recommendedActions} />
           </>
         }
-      />
+      /></div>
       <section className="detail-grid">
         <article className="summary-panel">
           <div className="section-title">
